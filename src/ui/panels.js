@@ -3,7 +3,7 @@ import { el, row, hint, section, button, slider, seg, tiles, color, toggle, sele
 import { floorPad } from './floorpad.js';
 import { state, commit, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
 import { RHYTHMS, RHYTHM_HINT, TRIGGERS, EVENT_TYPES, POSITIONS } from '../scene/rhythm.js';
-import { RIGS } from '../scene/rig.js';
+import { SETUPS, PLACES, PATHS, PATH_HINT, MAX_EMITTERS, newEmitter } from '../scene/emitters.js';
 import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX } from '../scene/camera.js';
 import { audio, detectTempo } from '../core/audio.js';
 import { assetSet } from '../core/store.js';
@@ -179,7 +179,7 @@ export function surfacePanel() {
       try { const cols = await paletteFromImage(f); commit(() => applyPalette(p, cols)); } catch (e) { alert('Could not read that image: ' + e.message); }
     }, 'big'),
     p.look.palette ? el('div', { class: 'palrow' }, ...p.look.palette.map((c) => el('i', { style: { background: c }, title: c }))) : null,
-    hint('Colors the objects, background, floor and light rig in one go. Undo if you don’t like it; picking a mood resets the rig colors.')));
+    hint('Colors the objects, background, floor and lights in one go. Undo if you don’t like it; picking a mood resets the light colors.')));
 
   out.push(section('Background',
     seg(null, [['gradient', 'Gradient'], ['radial', 'Radial'], ['solid', 'Solid'], ['image', 'Image']], () => w.bg, (v) => { w.bg = v; }),
@@ -212,16 +212,27 @@ export function lightPanel(ctx) {
   const p = state.project, L = p.look, rig = p.rig;
   const out = [
     section('Mood',
-      tiles(Object.entries(MOODS), () => L.mood, (v) => { L.mood = v; L.rigColors = null; Object.assign(p.world, MOODS[v].world); }),
-      hint('Picking a mood also sets matching background, floor and rig colors.')),
+      tiles(Object.entries(MOODS), () => L.mood, (v) => {
+        L.mood = v; Object.assign(p.world, MOODS[v].world);
+        const c = MOODS[v].rig; p.emitters.forEach((e, i) => { if (e.place !== 'front') e.color = c[i % c.length]; });
+      }),
+      hint('Picking a mood also sets matching background, floor and light colors.')),
     section('Key light',
       dial('Direction', () => L.keyAngle, (v) => { L.keyAngle = v; }, { snap: () => false }),
       slider('Height', () => L.keyHeight, (v) => { L.keyHeight = v; }, { min: 10, max: 85, step: 1, unit: '°' }),
       slider('Brightness', () => L.brightness, (v) => { L.brightness = v; }, { min: 0.2, max: 2, step: 0.01 }),
       slider('Rim light', () => L.rim, (v) => { L.rim = v; }, { min: 0, max: 2, step: 0.01 }),
-      slider('Softness', () => L.softness, (v) => { L.softness = v; }, { min: 0, max: 1, step: 0.01 })),
-    section('Rig',
-      tiles(Object.entries(RIGS), () => rig.preset, (v) => { rig.preset = v; }),
+      slider('Softness', () => L.softness, (v) => { L.softness = v; }, { min: 0, max: 1, step: 0.01 }),
+      toggle('Shadows', () => L.shadows !== false, (v) => { L.shadows = v; }),
+      L.shadows === false ? null : slider('Shadow strength', () => L.shadow ?? 1, (v) => { L.shadow = v; }, { min: 0, max: 1, step: 0.01 })),
+    section('Light setups',
+      tiles(Object.entries(SETUPS), () => null, (v) => {
+        p.emitters = SETUPS[v].make((MOODS[L.mood] || MOODS.studio).rig);
+        if (SETUPS[v].look) Object.assign(L, SETUPS[v].look);
+      }),
+      hint('Emitters are light without a shape: a glow behind the subject for drama, a flash into the lens, or light that travels to slide gradients and shine across surfaces. Pick a setup, then tune each emitter below.')),
+    ...emitterSections(p),
+    section('Air',
       slider('Haze', () => rig.haze, (v) => { rig.haze = v; }, { min: 0, max: 1, step: 0.01 }),
       slider('Snap ↔ Glow', () => rig.glow, (v) => { rig.glow = v; }, { min: 0, max: 1, step: 0.01 }),
       toggle('Flash-safe', () => rig.flashSafe, (v) => { rig.flashSafe = v; }),
@@ -244,6 +255,26 @@ export function lightPanel(ctx) {
     slider('Hats', () => rig.sens.hats, (v) => { rig.sens.hats = v; }, { min: 0, max: 1, step: 0.01 }),
     hint('Higher = catches quieter hits. The ticks under the light lane show what the lights will react to.')));
   out.push(...eventSections(ctx));
+  return out;
+}
+
+function emitterSections(p) {
+  const out = p.emitters.map((e, i) => section(`Emitter ${i + 1}`,
+    seg('Where', PLACES, () => e.place, (v) => { e.place = v; }),
+    el('div', { class: 'chips' }, ...PATHS.map(([k, label]) =>
+      el('button', { class: 'chip2' + (e.path === k ? ' on' : ''), onclick: () => commit(() => { e.path = k; }) }, label))),
+    hint(PATH_HINT[e.path]),
+    color('Color', () => e.color, (v) => { e.color = v; }),
+    slider('Brightness', () => e.power, (v) => { e.power = v; }, { min: 0, max: 3, step: 0.01 }),
+    slider('Size', () => e.size, (v) => { e.size = v; }, { min: 0.3, max: 3, step: 0.01 }),
+    e.path === 'still' ? null : slider('Speed', () => e.speed, (v) => { e.speed = v; }, { min: -3, max: 3, step: 0.05 }),
+    dial('Angle', () => e.angle, (v) => { e.angle = v; }, { snap: () => false }),
+    el('div', { class: 'btns' },
+      p.emitters.length < MAX_EMITTERS ? button('Duplicate', () => commit(() => { p.emitters.splice(i + 1, 0, { ...e, id: uid(), angle: (e.angle + 90) % 360 }); })) : null,
+      button('Remove', () => commit(() => { p.emitters.splice(i, 1); }), 'danger'))));
+  if (p.emitters.length < MAX_EMITTERS) out.push(el('div', { class: 'btns' }, button('＋ Add emitter', () => commit(() => {
+    const c = (MOODS[p.look.mood] || MOODS.studio).rig; p.emitters.push(newEmitter({ color: c[p.emitters.length % c.length], path: 'orbit', place: 'side' }));
+  }))));
   return out;
 }
 
@@ -272,7 +303,7 @@ function eventSections(ctx) {
   return out;
 }
 const EVENT_LABEL = Object.fromEntries(EVENT_TYPES);
-const POS_LABEL = { front: 'front', back: 'back', rig: 'rig' };
+const POS_LABEL = { front: 'front', back: 'behind', rig: 'all' };
 
 // ---------- Timeline ----------
 export function timelinePanel(ctx) {

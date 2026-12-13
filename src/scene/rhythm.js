@@ -7,17 +7,17 @@ export const RHYTHMS = [
   ['colorstep', 'Color step'], ['sweep', 'Sweep'], ['slam', 'Blackout hit'], ['build', 'Build'], ['off', 'Off'],
 ];
 export const RHYTHM_HINT = {
-  hold: 'Rig glows steadily.', pulse: 'Swells on each hit and fades.', strobe: 'Sharp flash on each hit.',
-  chase: 'One fixture at a time, stepping around the rig on each hit.', colorstep: 'All fixtures change color on each hit.',
-  sweep: 'Beams swing slowly across the scene.', slam: 'Dark for the beat before this cue, then everything slams on.',
-  build: 'Flashes speed up and get brighter toward the next cue.', off: 'Rig off.',
+  hold: 'Emitters glow steadily.', pulse: 'Swells on each hit and settles back.', strobe: 'Sharp flash on each hit.',
+  chase: 'One emitter at a time, stepping on each hit.', colorstep: 'All emitters swap colors on each hit.',
+  sweep: 'Emitters swing slowly around the scene.', slam: 'Dark for the beat before this cue, then everything slams on.',
+  build: 'Flashes speed up and get brighter toward the next cue.', off: 'Emitters off.',
 };
 export const TRIGGERS = [['kick', 'Kick'], ['snare', 'Snare'], ['hats', 'Hats'], ['beat', 'Beat'], ['bar', 'Bar']];
 export const EVENT_TYPES = [
   ['hit', 'Hit'], ['flash', 'Flash'], ['fadein', 'Fade in'], ['fadeout', 'Fade out'],
   ['swell', 'Swell'], ['burst', 'Burst'], ['hits', 'Hits on…'], ['blackout', 'Blackout'],
 ];
-export const POSITIONS = [['front', 'Front · glare'], ['back', 'Back · ambiance'], ['rig', 'Rig']];
+export const POSITIONS = [['front', 'Front · flash'], ['back', 'Behind · glow'], ['rig', 'All emitters']];
 export const SAFE_GAP = 1 / 3; // flash-safe: at most 3 flashes per second
 
 export const defaultRhythm = () => ({ mode: 'pulse', trigger: 'kick', level: 0.8 });
@@ -74,8 +74,8 @@ function eventLevel(e, t, ctx, safe) {
   }
 }
 
-// Everything the light rig needs for this frame.
-// ctx = { hits, bpm, offset }, nFix = number of rig fixtures, pal = array of hex colors.
+// Everything the emitters need for this frame.
+// ctx = { hits, bpm, offset }, nFix = number of emitters, pal = their colors.
 export function evalLight(project, t, ctx, nFix, pal) {
   const rig = project.rig, safe = rig.flashSafe, decay = 0.05 + rig.glow * 0.6;
   const cues = [...project.cues].sort((a, b) => a.t - b.t);
@@ -93,9 +93,9 @@ export function evalLight(project, t, ctx, nFix, pal) {
     let v = 0, c = pal[i % P];
     switch (R.mode) {
       case 'hold': v = L; break;
-      case 'pulse': v = L * (0.06 + 0.94 * env); break;
+      case 'pulse': v = L * (0.3 + 0.7 * env); break;
       case 'strobe': v = h.dt < 1e8 ? L * h.v * Math.exp(-h.dt / 0.045) : 0; break;
-      case 'chase': { const k = ((h.k % nFix) + nFix) % nFix, d = Math.min(Math.abs(i - k), nFix - Math.abs(i - k)); v = L * (0.04 + env * (d === 0 ? 1 : d === 1 ? 0.15 : 0)); break; }
+      case 'chase': { const k = ((h.k % nFix) + nFix) % nFix; v = L * (0.12 + (i === k ? 0.88 * Math.max(env, 0.5) : 0)); break; }
       case 'colorstep': v = L * (0.3 + 0.7 * env); c = pal[((h.k % P) + P) % P]; break;
       case 'sweep': v = L * (0.7 + 0.3 * env); break;
       case 'slam': { const since = cue ? t - cue.t : 1e9; v = L * Math.max(Math.exp(-since / 1.2), 0.06 + 0.94 * env); break; }

@@ -3,7 +3,7 @@
 import { Stage } from './stage.js';
 import { Objects } from './objects.js';
 import { Lights, MOODS } from './lights.js';
-import { Rig } from './rig.js';
+import { Emitters } from './emitters.js';
 import { evalLight } from './rhythm.js';
 import { audio } from '../core/audio.js';
 import { placeCamera, stutterTime } from './camera.js';
@@ -16,7 +16,7 @@ export class World {
     this.stage = new Stage(canvas);
     this.objects = new Objects(this.stage);
     this.lights = new Lights(this.stage);
-    this.rig = new Rig(this.stage);
+    this.emitters = new Emitters(this.stage);
     this.stage.casters = () => this.objects.casters();
     this.objects.onChange = () => { this.lights.setCasters(this.objects.casters()); this.stage.refreshMirror(); };
   }
@@ -34,12 +34,12 @@ export class World {
     const s = project.song, actx = { hits: audio.hits, bpm: s ? s.bpm : 120, offset: s ? s.offset : 0 };
     this.objects.evaluate(project, t, actx);
     const b = this.objects.bounds(project), mood = MOODS[project.look.mood] || MOODS.studio;
-    this.rig.build(project.rig.preset, b.C, b.R);
-    const L = evalLight(project, t, actx, this.rig.fixtures.length, project.look.rigColors || mood.rig);
+    const em = project.emitters;
+    const L = evalLight(project, t, actx, em.length, em.map((e) => e.color));
     this.lights.update(project.look, b, L.dim);
     this.stage.applyGrade(project.grade, mood);
     this.camera(project, b, t, aspect, actx);
-    this.rig.update(L, b, project.rig.haze, this.stage.camera, project.world.bgBottom);
+    this.emitters.update(em, L, t, b, project.rig.haze, this.stage.camera, project.world.bgBottom);
     this.light = L;
   }
 

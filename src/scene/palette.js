@@ -1,5 +1,5 @@
 // Color palettes: a few built-in sets, or five colors pulled from any image. Applying one colors
-// the objects, background, floor and light rig in one step (and can be undone).
+// the objects, background, floor and light emitters in one step (and can be undone).
 export const PALETTES = {
   sorbet: { label: 'Sorbet', colors: ['#ffb3c7', '#ffd8a8', '#b8e0ff', '#7d6bd8', '#241c3a'] },
   lagoon: { label: 'Lagoon', colors: ['#d9fff4', '#5fe0c8', '#1c8fa8', '#0e3a5c', '#071526'] },
@@ -54,6 +54,7 @@ export function applyPalette(p, colors) {
   const accents = bySat.filter((c) => c !== dark).slice(0, 3);
   p.objects.forEach((o, i) => { if (o.material) o.material.color = accents[i % accents.length]; });
   const light = byLum[byLum.length - 1];
-  p.look.rigColors = [...new Set([...accents, accents.includes(light) ? '#ffffff' : light])].map((c) => mix(c, '#ffffff', 0.15));
+  const lights = [...new Set([...accents, accents.includes(light) ? '#ffffff' : light])].map((c) => mix(c, '#ffffff', 0.15));
+  (p.emitters || []).forEach((e, i) => { e.color = lights[i % lights.length]; });
   p.look.palette = colors;
 }

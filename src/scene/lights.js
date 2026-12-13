@@ -64,18 +64,20 @@ export class Lights {
   setCasters(list) { this.casters = list; if (this.shadows) this.shadows.getShadowMap().renderList = list; }
 
   ensureShadows(look) {
-    const cfg = this.stage.cfg, sig = [cfg.shadow, this.stage.mode].join('|');
+    const cfg = this.stage.cfg, sig = [cfg.shadow, this.stage.mode, look.shadows !== false].join('|');
     if (sig !== this.shadowSig) {
       this.shadowSig = sig;
-      if (this.shadows) this.shadows.dispose();
+      if (this.shadows) { this.shadows.dispose(); this.shadows = null; }
+      if (look.shadows === false) return;
       const sg = (this.shadows = new ShadowGenerator(cfg.shadow, this.key));
       if (this.stage.mode === 'hyper') { sg.useContactHardeningShadow = true; sg.filteringQuality = ShadowGenerator.QUALITY_HIGH; }
       else { sg.usePercentageCloserFiltering = true; sg.filteringQuality = ShadowGenerator.QUALITY_MEDIUM; }
       sg.bias = 0.0008; sg.normalBias = 0.015; sg.transparencyShadow = true;
       sg.getShadowMap().renderList = this.casters;
     }
+    if (!this.shadows) return;
     if (this.stage.mode === 'hyper') this.shadows.contactHardeningLightSizeUVRatio = 0.03 + look.softness * 0.2;
-    this.shadows.darkness = 0.15 * (1 - look.softness);
+    this.shadows.darkness = 1 - (look.shadow ?? 1) * (1 - 0.15 * (1 - look.softness));
   }
 
   // Place and color the lights for this frame. b = scene bounds {C, R}.
