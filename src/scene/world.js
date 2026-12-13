@@ -1,12 +1,12 @@
 // Ties stage, objects, lights and camera together. frame(t) is a pure function of the project and
 // time, so preview and export always match.
-import { Vector3 } from '@babylonjs/core';
 import { Stage } from './stage.js';
 import { Objects } from './objects.js';
 import { Lights } from './lights.js';
+import { placeCamera } from './camera.js';
+import { duration } from '../core/state.js';
 
 export const ASPECTS = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:5': 4 / 5 };
-const D2R = Math.PI / 180;
 
 export class World {
   constructor(canvas) {
@@ -32,16 +32,8 @@ export class World {
     this.camera(project, b, t, aspect);
   }
 
-  // Preview camera (cues replace this in the next phase): a slow locked orbit that always frames
-  // the whole scene and never goes below the floor.
   camera(project, b, t, aspect) {
-    const cam = this.stage.camera, v = project.view;
-    const vfov = cam.fov, hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
-    const dist = (b.R / Math.sin(Math.min(vfov, hfov) / 2)) * 0.8;
-    const az = (v.az + (v.orbit ? t * 6 : 0)) * D2R, el = Math.max(2, Math.min(70, v.elev)) * D2R;
-    const C = new Vector3(b.C.x, b.C.y, b.C.z);
-    cam.position.set(C.x + Math.sin(az) * Math.cos(el) * dist, Math.max(0.08, C.y + Math.sin(el) * dist), C.z - Math.cos(az) * Math.cos(el) * dist);
-    cam.setTarget(C);
+    placeCamera(this.stage.camera, project, this.objects, t, aspect, duration(project));
   }
 
   render() { this.stage.scene.render(); }

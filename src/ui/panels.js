@@ -1,14 +1,15 @@
 // The five tabs: Scene, Surface, Light, Timeline, Export.
 import { el, row, hint, section, button, slider, seg, tiles, color, toggle, select, textInput, dial, fileButton } from './dom.js';
 import { floorPad } from './floorpad.js';
-import { state, commit, selected, newObject, uid, duration } from '../core/state.js';
+import { state, commit, selected, selectedCue, newObject, uid, duration } from '../core/state.js';
+import { sortedCues, snapTime, TRANSITIONS, HEIGHTS } from '../scene/camera.js';
 import { audio, detectTempo } from '../core/audio.js';
 import { assetSet } from '../core/store.js';
 import { separate, MIN_FLOAT } from '../scene/objects.js';
 import { SURFACES } from '../scene/materials.js';
 import { MOODS } from '../scene/lights.js';
 import { FONTS } from '../scene/extrude.js';
-import { RESOLUTIONS, FPS } from '../export/exporter.js';
+import { RESOLUTIONS, FPS, exportRange } from '../export/exporter.js';
 import { ASPECTS } from '../scene/world.js';
 
 const KIND_ICON = { shape: '◆', model: '▲', text: 'T', extrude: '▣' };
@@ -136,6 +137,48 @@ export function lightPanel() {
 
 // ---------- Timeline ----------
 export function timelinePanel(ctx) {
+  return [...cueSections(ctx), ...songSections(ctx)];
+}
+
+function cueSections(ctx) {
+  const p = state.project, c = selectedCue(), out = [];
+  const cues = sortedCues(p);
+  out.push(section('Cues',
+    el('div', { class: 'btns' },
+      button('◆ Add cue here', () => ctx.addCue(), 'primary'),
+      button('Auto cues', () => ctx.autoCues()),
+      cues.length ? button('Clear all', () => { if (confirm('Remove all cues?')) commit((q) => { q.cues = []; }); }, 'danger') : null),
+    cues.length ? el('div', { class: 'layers' }, ...cues.map((q) =>
+      el('div', { class: 'layer' + (q.id === state.cue ? ' on' : ''), onclick: () => { ctx.selectCue(q.id); ctx.setTime(q.t); } },
+        el('i', {}, '◆'), el('span', {}, `${fmtTime(q.t)}  ${q.name}`), el('small', {}, TRANS_LABEL[q.trans])))) :
+      hint('Cues are points on the song. Each one says where the camera should be; the camera glides from cue to cue. Press ◆ Add cue here (or M on the Mac), or let Auto cues find the sections of your song.'),
+    seg('Snap', [['bar', 'Bar'], ['beat', 'Beat'], ['off', 'Off']], () => p.cam.snap, (v) => { p.cam.snap = v; }),
+    slider('Drift', () => p.cam.drift, (v) => { p.cam.drift = v; }, { min: 0, max: 8, step: 0.1, unit: '°/s' }),
+    toggle('Loop', () => p.cam.loop, (v) => { p.cam.loop = v; })));
+  if (!c) return out;
+  const focusOpts = [['scene', 'Whole scene'], ...p.objects.filter((o) => !o.hidden).map((o) => [o.id, o.name])];
+  out.push(section(`Cue · ${c.name}`,
+    textInput('Name', () => c.name, (v) => { c.name = v || c.name; }),
+    slider('Time', () => c.t, (v) => { c.t = snapTime(p, v); }, { min: 0, max: duration(p), step: 0.01, unit: ' s' }),
+    seg('Arrive by', TRANSITIONS, () => c.trans, (v) => { c.trans = v; }),
+    hint({ glide: 'Glide: the camera travels smoothly from the previous cue and arrives exactly here.', cut: 'Cut: the camera holds the previous view and cuts here on the beat.', push: 'Push through: the camera dives into the previous subject and comes out in this view.' }[c.trans])));
+  out.push(section('Camera',
+    select('Look at', focusOpts, () => (focusOpts.some(([v]) => v === c.focus) ? c.focus : 'scene'), (v) => { c.focus = v; }),
+    dial('Side', () => c.az, (v) => { c.az = v; }, { snap: () => !ctx.ui.freeTurn }),
+    seg('Height', HEIGHTS.map(([k, label]) => [k, label]), () => nearestHeight(c.elev), (v) => { c.elev = HEIGHTS.find((h) => h[0] === v)[2]; }),
+    slider('', () => c.elev, (v) => { c.elev = v; }, { min: 0, max: 85, step: 1, unit: '°' }),
+    slider('Distance', () => c.dist, (v) => { c.dist = v; }, { min: 0, max: 1, step: 0.01 }),
+    hint('Distance: 0 = macro close-up · 0.75 = subject fills the frame · 1 = more air. Tip: drag in the viewer to change Side and Height of this cue.'),
+    seg('Lens', [['wide', 'Wide'], ['normal', 'Normal'], ['tele', 'Tele']], () => c.lens, (v) => { c.lens = v; }),
+    el('div', { class: 'btns' },
+      button('◀ Prev', () => ctx.stepCue(-1)), button('Next ▶', () => ctx.stepCue(1)),
+      button('Duplicate', () => ctx.duplicateCue()), button('Delete cue', () => ctx.deleteCue(), 'danger'))));
+  return out;
+}
+const TRANS_LABEL = { glide: 'glide', cut: 'cut', push: 'push' };
+const nearestHeight = (e) => HEIGHTS.reduce((a, b) => (Math.abs(b[2] - e) < Math.abs(a[2] - e) ? b : a))[0];
+
+function songSections(ctx) {
   const p = state.project, s = p.song, out = [];
   const songBtn = (label, cls) => fileButton(label, 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac', false, (f) => ctx.loadSong(f[0]), cls);
   if (!s) {
@@ -162,7 +205,10 @@ export function timelinePanel(ctx) {
 // ---------- Export ----------
 export function exportPanel(ctx) {
   const p = state.project, e = p.export;
-  const info = el('div', { class: 'hint' }, `${fmtTime(duration(p))} · ${e.res}p · ${e.fps} fps`);
+  const rg = exportRange(p);
+  const info = el('div', { class: 'hint' }, `${fmtTime(rg.from)}–${fmtTime(rg.to)} · ${e.res}p · ${e.fps} fps`);
+  const cues = sortedCues(p);
+  const rangeOpts = [['all', 'Whole song'], ...cues.map((c, i) => [c.id, `${c.name} → ${i + 1 < cues.length ? cues[i + 1].name : 'end'} (${fmtTime(c.t)})`])];
   return [
     section('Render mode',
       seg(null, [['fast', '⚡ Fast'], ['hyper', '✨ Hyperreal']], () => e.mode, (v) => { e.mode = v; }),
@@ -174,6 +220,7 @@ export function exportPanel(ctx) {
       seg('Resolution', RESOLUTIONS.map((r) => [r, r + 'p']), () => e.res, (v) => { e.res = v; }),
       seg('Frame rate', FPS.map((f) => [f, String(f)]), () => e.fps, (v) => { e.fps = v; }),
       seg('Aspect', Object.keys(ASPECTS).map((a) => [a, a]), () => p.aspect, (v) => { p.aspect = v; }),
+      cues.length ? select('Range', rangeOpts, () => (rangeOpts.some(([v]) => v === e.range) ? e.range : 'all'), (v) => { e.range = v; }) : null,
       p.song ? toggle('Include song', () => e.audio, (v) => { e.audio = v; }) : null),
     section(null, info,
       el('div', { class: 'btns' },

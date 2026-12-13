@@ -33,6 +33,9 @@ button, select, input, textarea { font: inherit; color: inherit; }
 #transport { grid-area: transport; display: flex; align-items: center; gap: 4px; padding: 0 8px; background: var(--panel); border-top: 1px solid var(--line); }
 #transport button { background: none; border: 0; width: 36px; height: 32px; border-radius: 6px; font-size: 15px; cursor: pointer; }
 #transport button:hover { background: var(--panel2); }
+#transport .addcue { color: var(--accent2); font-weight: 700; width: auto; padding: 0 10px; }
+#transport #btn-prevcue, #transport #btn-nextcue { font-size: 12px; width: auto; padding: 0 6px; color: var(--dim); }
+.layer small { color: var(--dim); font-size: 11px; }
 #time-label { font-variant-numeric: tabular-nums; color: var(--accent2); margin-left: 6px; }
 
 #timeline-wrap { grid-area: timeline; background: #141414; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }

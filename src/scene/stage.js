@@ -97,7 +97,7 @@ export class Stage {
     const scene = this.scene; let mesh;
     const m = new PBRMaterial('floorM', scene);
     m.albedoColor = hex(w.floorColor); m.metallic = 0;
-    m.roughness = { gloss: 0.3, matte: 0.95, mirror: 0.05, cyc: 0.8 }[w.floor] ?? 0.5;
+    m.roughness = { gloss: 0.45, matte: 0.95, mirror: 0.05, cyc: 0.8 }[w.floor] ?? 0.5;
     m.environmentIntensity = w.floor === 'mirror' ? 0.3 : 0.15;
     if (w.floor === 'cyc') {
       // Seamless studio: flat center curving up into a wall all around.

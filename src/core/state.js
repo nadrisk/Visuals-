@@ -4,7 +4,7 @@ import { kvSet } from './store.js';
 
 export const SCHEMA = 'studio-1';
 
-export const state = { project: null, sel: null, tab: 'scene', t: 0 };
+export const state = { project: null, sel: null, cue: null, tab: 'scene', t: 0 };
 
 let listeners = [];
 let undoStack = [], redoStack = [], pending = null, saveTimer = null;
@@ -82,7 +82,9 @@ export function newProject() {
     length: 20, // seconds, used when no song is loaded
     song: null, // { asset, name, duration, bpm, offset }
     allowOverlap: false,
-    view: { az: 35, elev: 12, orbit: true },
+    view: { az: 35, elev: 12, orbit: true }, // preview camera when there are no cues
+    cues: [],
+    cam: { snap: 'bar', loop: false, drift: 1.5 },
     look: { mood: 'studio', keyAngle: -40, keyHeight: 45, brightness: 1, rim: 1, softness: 0.5 },
     world: { bg: 'gradient', bgTop: '#3b3946', bgBottom: '#0e0d12', floor: 'gloss', floorColor: '#1b1a21', plinthColor: '#dcd8e2' },
     export: { mode: 'fast', res: 1080, fps: 30, audio: true },
@@ -95,3 +97,11 @@ export function newProject() {
 }
 
 export const duration = (p) => (p.song && p.song.duration) || p.length;
+
+// Fill in fields added after a project was first saved.
+export function upgrade(p) {
+  p.cues = p.cues || [];
+  p.cam = { snap: 'bar', loop: false, drift: 1.5, ...p.cam };
+  return p;
+}
+export const selectedCue = () => state.project && state.project.cues.find((c) => c.id === state.cue);

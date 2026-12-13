@@ -20,8 +20,18 @@ export function outputSize(aspectKey, res) {
 
 export function plan(project, mode = project.export.mode, res = project.export.res) {
   const e = project.export, { w, h } = outputSize(project.aspect, res);
-  const to = duration(project);
-  return { w, h, fps: e.fps, from: 0, to, frames: Math.max(1, Math.round(to * e.fps)), mode, ss: MODES[mode].ss };
+  const { from, to } = exportRange(project);
+  return { w, h, fps: e.fps, from, to, frames: Math.max(1, Math.round((to - from) * e.fps)), mode, ss: MODES[mode].ss };
+}
+
+// Whole song, or one section: from a cue to the next cue.
+export function exportRange(project) {
+  const D = duration(project), e = project.export;
+  if (e.range && e.range !== 'all') {
+    const cues = [...project.cues].sort((a, b) => a.t - b.t), i = cues.findIndex((c) => c.id === e.range);
+    if (i >= 0) return { from: cues[i].t, to: i + 1 < cues.length ? cues[i + 1].t : D };
+  }
+  return { from: 0, to: D };
 }
 
 // Switch the engine to an exact output size + quality mode; returns restore().
@@ -57,7 +67,7 @@ export async function estimate(world, project) {
   try {
     draw(world, project, 0, out, pl); // warm-up (shader compile)
     const n = 4, t0 = performance.now();
-    for (let i = 0; i < n; i++) { draw(world, project, (pl.to * i) / n, out, pl); await breathe(); }
+    for (let i = 0; i < n; i++) { draw(world, project, pl.from + ((pl.to - pl.from) * i) / n, out, pl); await breathe(); }
     const per = (performance.now() - t0) / n / 1000;
     return { ...pl, seconds: per * pl.frames * 1.2 + 1 };
   } finally { restore(); }

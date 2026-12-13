@@ -1,7 +1,8 @@
 import './style.css';
-import { state, setProject, newProject, onChange, undo, redo, commit, quiet, selected, uid, duration, SCHEMA } from './core/state.js';
+import { state, setProject, newProject, onChange, undo, redo, commit, live, settle, quiet, selected, selectedCue, uid, duration, upgrade, SCHEMA } from './core/state.js';
 import { kvGet, kvSet, assetGet, assetSet, assetClear } from './core/store.js';
-import { audio, loadSong, clearSong, detectTempo, play, stop, playhead } from './core/audio.js';
+import { audio, loadSong, clearSong, detectTempo, play, stop, playhead, FR } from './core/audio.js';
+import { newCue, sortedCues, snapTime, cameraState, autoCues, LENSES } from './scene/camera.js';
 import { World, ASPECTS } from './scene/world.js';
 import { separate } from './scene/objects.js';
 import { PANELS, fmtTime, fmtDur } from './ui/panels.js';
@@ -51,11 +52,60 @@ const ctx = {
     } catch (e) { console.error(e); toast('Could not read that audio file'); }
   },
   removeSong() { stopPlay(); clearSong(); commit((p) => { p.song = null; }); },
+  // ---- cues ----
+  selectCue(id) {
+    state.cue = id;
+    if (id && state.tab !== 'timeline') { state.tab = 'timeline'; showTab(); } else refreshPanel();
+  },
+  addCue() {
+    const p = state.project, t = Math.min(duration(p), snapTime(p, state.t));
+    const same = p.cues.find((c) => Math.abs(c.t - t) < 0.02);
+    if (same) { ctx.selectCue(same.id); return; }
+    const c = newCue(t, { name: 'Cue ' + (p.cues.length + 1), ...viewAt(t) });
+    commit((q) => { q.cues.push(c); });
+    ctx.selectCue(c.id); setTime(t);
+  },
+  autoCues() {
+    const p = state.project;
+    if (!p.song || !audio.curves) { toast('Add a song first: Auto cues listens to it.'); return; }
+    if (p.cues.length && !confirm('Replace your cues with automatic ones?')) return;
+    const cues = autoCues(p, audio.curves, FR);
+    commit((q) => { q.cues = cues; });
+    toast(`${cues.length} cues placed`); ctx.selectCue(cues[0] && cues[0].id);
+  },
+  stepCue(dir) {
+    const cues = sortedCues(state.project); if (!cues.length) return;
+    let i = cues.findIndex((c) => c.id === state.cue);
+    if (i < 0) i = dir > 0 ? cues.findIndex((c) => c.t > state.t + 0.01) : cues.map((c) => c.t < state.t - 0.01).lastIndexOf(true);
+    else i += dir;
+    const c = cues[Math.max(0, Math.min(cues.length - 1, i < 0 ? 0 : i))];
+    setTime(c.t); ctx.selectCue(c.id);
+  },
+  duplicateCue() {
+    const c = selectedCue(); if (!c) return;
+    const p = state.project, bar = p.song ? (240 / p.song.bpm) : 2;
+    const d = { ...c, id: uid(), name: c.name + ' copy', t: Math.min(duration(p), snapTime(p, c.t + bar)) };
+    commit((q) => { q.cues.push(d); }); setTime(d.t); ctx.selectCue(d.id);
+  },
+  deleteCue() {
+    const c = selectedCue(); if (!c) return;
+    commit((q) => { q.cues = q.cues.filter((x) => x.id !== c.id); }); ctx.selectCue(null);
+  },
   estimate: () => paused(() => estimate(world, state.project)),
   renderVideo: () => doRenderVideo(),
   renderStill: () => doRenderStill(state.project.export.mode),
   peek: () => doRenderStill('hyper', true),
 };
+
+// Camera values at time t, so a new cue starts from exactly what you see.
+function viewAt(t) {
+  const p = state.project, vp = $('#viewport'), st = cameraState(p, world.objects, t, duration(p), vp.clientWidth / Math.max(1, vp.clientHeight));
+  if (!st) return { az: Math.round(((p.view.az + (p.view.orbit ? t * 6 : 0) + 540) % 360) - 180), elev: p.view.elev, dist: 0.75, lens: 'normal' };
+  const [, , , , az, elev, dist, fov] = st.s;
+  const lens = Object.entries(LENSES).reduce((a, b) => (Math.abs(b[1] - fov) < Math.abs(a[1] - fov) ? b : a))[0];
+  const active = sortedCues(p).filter((c) => c.t <= t).pop();
+  return { az: Math.round((((az % 360) + 540) % 360) - 180), elev: Math.round(elev), dist: Math.round(dist * 100) / 100, lens, focus: active ? active.focus : 'scene' };
+}
 
 // ---------- panels & tabs ----------
 function refreshPanel() {
@@ -100,23 +150,37 @@ function startPlay() {
 function stopPlay() { playing = false; playBtn.textContent = '▶'; stop(); }
 playBtn.addEventListener('click', () => (playing ? stopPlay() : startPlay()));
 $('#btn-start').addEventListener('click', () => setTime(0));
+$('#btn-addcue').addEventListener('click', () => ctx.addCue());
+$('#btn-prevcue').addEventListener('click', () => ctx.stepCue(-1));
+$('#btn-nextcue').addEventListener('click', () => ctx.stepCue(1));
 
 // ---------- viewer: tap to select, drag to look around (preview only) ----------
 const orbitBtn = $('#btn-orbit');
 orbitBtn.addEventListener('click', () => { quiet((p) => { p.view.orbit = !p.view.orbit; }); orbitBtn.classList.toggle('on', state.project.view.orbit); });
 let down = null;
-canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, az: state.project.view.az, el: state.project.view.elev, moved: false }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, moved: false }; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   if (!down) return;
-  const dx = e.clientX - down.x, dy = e.clientY - down.y;
-  if (Math.hypot(dx, dy) > 6) down.moved = true;
-  if (down.moved) quiet((p) => { p.view.az = down.az - dx * 0.4; p.view.elev = Math.max(2, Math.min(70, down.el + dy * 0.25)); });
+  const dx = e.clientX - down.x, dy = e.clientY - down.y, p = state.project;
+  if (!down.moved && Math.hypot(dx, dy) > 6) {
+    down.moved = true;
+    if (p.cues.length) { // dragging edits a cue: the selected one, or the one playing now
+      const c = selectedCue() || sortedCues(p).filter((q) => q.t <= state.t + 0.01).pop() || sortedCues(p)[0];
+      down.cue = c.id; down.az = c.az; down.el = c.elev;
+      if (state.cue !== c.id) ctx.selectCue(c.id);
+      setTime(c.t);
+    } else { down.az = p.view.az; down.el = p.view.elev; }
+  }
+  if (!down.moved) return;
+  const az = (((down.az - dx * 0.4) % 360) + 540) % 360 - 180;
+  if (down.cue) live((q) => { const c = q.cues.find((x) => x.id === down.cue); if (c) { c.az = az; c.elev = Math.max(0, Math.min(85, down.el + dy * 0.25)); } });
+  else quiet((q) => { q.view.az = az; q.view.elev = Math.max(2, Math.min(70, down.el + dy * 0.25)); });
 });
 canvas.addEventListener('pointerup', () => {
   if (down && !down.moved) {
     const sc = world.stage.scene, pick = sc.pick(sc.pointerX, sc.pointerY, (m) => m.metadata && m.metadata.objId);
     ctx.select(pick && pick.hit ? pick.pickedMesh.metadata.objId : null);
-  }
+  } else if (down && down.cue) { settle(); refreshPanel(); }
   down = null;
 });
 
@@ -127,7 +191,13 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'Space') { e.preventDefault(); playing ? stopPlay() : startPlay(); }
   else if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); ctx.duplicate(); }
-  else if (e.key === 'Delete' || e.key === 'Backspace') { if (state.sel) { e.preventDefault(); ctx.remove(); } }
+  else if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (state.tab === 'timeline' && state.cue) { e.preventDefault(); ctx.deleteCue(); }
+    else if (state.sel) { e.preventDefault(); ctx.remove(); }
+  }
+  else if (!mod && e.key.toLowerCase() === 'm') ctx.addCue();
+  else if (!mod && e.key.toLowerCase() === 'j') ctx.stepCue(-1);
+  else if (!mod && e.key.toLowerCase() === 'k') ctx.stepCue(1);
   else if (e.key === 'Home') setTime(0);
 });
 $('#btn-undo').addEventListener('click', undo);
@@ -241,6 +311,8 @@ onChange(async (kind) => {
   await world.sync(state.project);
   world.objects.setHighlight(state.sel);
   orbitBtn.classList.toggle('on', state.project.view.orbit);
+  orbitBtn.hidden = state.project.cues.length > 0;
+  if (state.cue && !selectedCue()) state.cue = null;
   layout(); refreshPanel(); reportErrors();
 });
 
@@ -249,6 +321,7 @@ onChange(async (kind) => {
   let p = null;
   try { const s = await kvGet('project'); if (s) p = JSON.parse(s); } catch {}
   if (!p || p.schema !== SCHEMA) p = newProject();
+  upgrade(p);
   if (p.song) {
     try { const a = await assetGet(p.song.asset); if (a) await loadSong(a.files[0].blob); } catch (e) { console.warn(e); }
   }

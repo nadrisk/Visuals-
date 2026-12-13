@@ -4,20 +4,21 @@ Music visuals in the browser, for iPhone and Mac. Arrange sculptures, light them
 
 Live: https://nadrisk.github.io/Visuals-/
 
-## What works now (Phase A)
+## What works now (Phases A + B)
 
 - **Scene:** ＋ Add shapes, 3D text, PNG/SVG extrusion and models (OBJ+MTL+textures, GLB, STL, or a ZIP). Layer list, hide, rename, duplicate, delete.
 - **Safe placement:** Ground, Plinth or Float. Move objects on the top-down floor pad; they never go below the floor or inside each other (unless you tick Allow overlap). Size slider, turn dial with 15° snap.
 - **Surface:** Matte, Gloss, Ceramic, Chrome, Iridescent, Velvet, Wax, Glass (or the model's original textures). Background gradient / solid, floor None / Gloss / Matte / Mirror / Cyc.
 - **Light:** moods (Studio Rim, Candy, Dusk, Void, Monochrome, Club), key light direction and height, brightness, rim, softness.
 - **Timeline:** load a song, tempo + first beat detection, bar grid over the waveform.
-- **Export:** ⚡ Fast or ✨ Hyperreal, 360p–1080p, 24/30/60 fps, 16:9 / 9:16 / 1:1 / 4:5, with the song. "Peek Hyperreal" renders the current frame.
+- **Cues:** drop cues on the song (◆+ or M), drag them on the timeline (snap to bar / beat). Each cue sets the camera: look at (whole scene or one object), side, height (worm's eye → bird's eye), distance (macro → wide) and lens. The camera glides between cues with no stops; arrive by Glide, Cut or Push through. Drag in the viewer to set the selected cue's angle. Auto cues finds the intro, builds, breaks and drops of your song. Drift keeps held shots alive; Loop makes the end glide back into the start.
+- **Export:** whole song or one section (cue → next cue), ⚡ Fast or ✨ Hyperreal, 360p–1080p, 24/30/60 fps, 16:9 / 9:16 / 1:1 / 4:5, with the song. "Peek Hyperreal" renders the current frame.
 
-Keys: Space play · ⌘Z / ⇧⌘Z undo/redo · ⌘D duplicate · Delete remove.
+Keys: Space play · M add cue · J / K previous / next cue · ⌘Z / ⇧⌘Z undo/redo · ⌘D duplicate · Delete remove.
 
 ## Coming next
 
-B cues and camera · C light rhythm and light events · D surfaces and color · E scene tools · F finish.
+C light rhythm and light events · D surfaces and color · E scene tools · F finish.
 
 ## Develop
 
