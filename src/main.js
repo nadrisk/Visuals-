@@ -211,7 +211,8 @@ $('#btn-menu').addEventListener('click', () => openOverlay(el('div', { class: 'b
     button('New empty project', () => resetTo(false)),
     button('Load demo scene', () => resetTo(true)),
     button('Close', closeOverlay)),
-  el('p', { class: 'hint' }, 'On iPhone: Safari → Share → Add to Home Screen to use it like an app.'))));
+  el('p', { class: 'hint' }, 'On iPhone: Safari → Share → Add to Home Screen to use it like an app.'),
+  el('p', { class: 'hint' }, `Version ${__VERSION__}`))));
 async function resetTo(demo) {
   if (!confirm('Replace the current project?')) return;
   stopPlay(); clearSong(); await assetClear();
@@ -330,4 +331,4 @@ onChange(async (kind) => {
   window.__app = { world, state, audio, ctx }; // for tests
 })();
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
