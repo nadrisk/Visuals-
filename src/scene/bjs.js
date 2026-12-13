@@ -25,6 +25,8 @@ export { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight.js';
 export { PointLight } from '@babylonjs/core/Lights/pointLight.js';
 export { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.js';
 export { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline.js';
+export { PostProcess } from '@babylonjs/core/PostProcesses/postProcess.js';
+export { ShaderStore } from '@babylonjs/core/Engines/shaderStore.js';
 export { SSAO2RenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/ssao2RenderingPipeline.js';
 export { FilesInputStore } from '@babylonjs/core/Misc/filesInputStore.js';
 export { ImportMeshAsync } from '@babylonjs/core/Loading/sceneLoader.js';

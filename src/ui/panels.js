@@ -4,7 +4,7 @@ import { floorPad } from './floorpad.js';
 import { state, commit, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
 import { RHYTHMS, RHYTHM_HINT, TRIGGERS, EVENT_TYPES, POSITIONS } from '../scene/rhythm.js';
 import { RIGS } from '../scene/rig.js';
-import { sortedCues, snapTime, TRANSITIONS, HEIGHTS } from '../scene/camera.js';
+import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX } from '../scene/camera.js';
 import { audio, detectTempo } from '../core/audio.js';
 import { assetSet } from '../core/store.js';
 import { separate, MIN_FLOAT } from '../scene/objects.js';
@@ -301,14 +301,35 @@ function cueSections(ctx) {
     slider('Time', () => c.t, (v) => { c.t = snapTime(p, v); }, { min: 0, max: duration(p), step: 0.01, unit: ' s' }),
     seg('Arrive by', TRANSITIONS, () => c.trans, (v) => { c.trans = v; }),
     hint({ glide: 'Glide: the camera travels smoothly from the previous cue and arrives exactly here.', cut: 'Cut: the camera holds the previous view and cuts here on the beat.', push: 'Push through: the camera dives into the previous subject and comes out in this view.' }[c.trans])));
+  out.push(section('Shot',
+    el('div', { class: 'chips' }, ...SHOTS.map(([k, label, v]) =>
+      el('button', { class: 'chip2', onclick: () => commit(() => Object.assign(c, v)) }, label))),
+    hint('One tap sets up the camera for this cue. Fine-tune below.')));
+  const F = c.fx;
   out.push(section('Camera',
     select('Look at', focusOpts, () => (focusOpts.some(([v]) => v === c.focus) ? c.focus : 'scene'), (v) => { c.focus = v; }),
+    seg('Lens', LENS_LIST, () => c.lens, (v) => { c.lens = v; }),
     dial('Side', () => c.az, (v) => { c.az = v; }, { snap: () => !ctx.ui.freeTurn }),
     seg('Height', HEIGHTS.map(([k, label]) => [k, label]), () => nearestHeight(c.elev), (v) => { c.elev = HEIGHTS.find((h) => h[0] === v)[2]; }),
-    slider('', () => c.elev, (v) => { c.elev = v; }, { min: 0, max: 85, step: 1, unit: '°' }),
+    slider('', () => c.elev, (v) => { c.elev = v; }, { min: ELEV_MIN, max: ELEV_MAX, step: 1, unit: '°' }),
     slider('Distance', () => c.dist, (v) => { c.dist = v; }, { min: 0, max: 1, step: 0.01 }),
-    hint('Distance: 0 = macro close-up · 0.75 = subject fills the frame · 1 = more air. Tip: drag in the viewer to change Side and Height of this cue.'),
-    seg('Lens', [['wide', 'Wide'], ['normal', 'Normal'], ['tele', 'Tele']], () => c.lens, (v) => { c.lens = v; }),
+    slider('Roll', () => c.roll, (v) => { c.roll = v; }, { min: -180, max: 180, step: 1, unit: '°' }),
+    slider('Look up', () => c.tilt, (v) => { c.tilt = v; }, { min: -40, max: 40, step: 1, unit: '°' }),
+    hint('Distance: 0 = macro close-up · 0.75 = subject fills the frame · 1 = more air. Roll tilts the horizon (Dutch angle). Tip: drag in the viewer to change Side and Height of this cue.')));
+  out.push(section('Move',
+    el('div', { class: 'chips' }, ...MOVES.map(([k, label]) =>
+      el('button', { class: 'chip2' + (c.move === k ? ' on' : ''), onclick: () => commit(() => { c.move = k; }) }, label))),
+    hint(MOVE_HINT[c.move] || ''),
+    c.move === 'none' ? null : slider('Speed', () => c.speed, (v) => { c.speed = v; }, { min: -3, max: 3, step: 0.05 })));
+  out.push(section('Beat FX',
+    seg('On', TRIGGERS, () => F.on, (v) => { F.on = v; }),
+    slider('Zoom punch', () => F.zoom, (v) => { F.zoom = v; }, { min: 0, max: 1, step: 0.01 }),
+    slider('Roll kick', () => F.roll, (v) => { F.roll = v; }, { min: 0, max: 1, step: 0.01 }),
+    slider('Shake', () => F.shake, (v) => { F.shake = v; }, { min: 0, max: 1, step: 0.01 }),
+    slider('Beat cuts', () => F.cuts, (v) => { F.cuts = v; }, { min: 0, max: 1, step: 0.01 }),
+    seg('Stutter', STUTTERS, () => c.stutter, (v) => { c.stutter = v; }),
+    hint('Beat cuts jump to a new angle on every hit. Stutter plays this cue at a choppy frame rate, like a skate edit.')));
+  out.push(section(null,
     el('div', { class: 'btns' },
       button('◀ Prev', () => ctx.stepCue(-1)), button('Next ▶', () => ctx.stepCue(1)),
       button('Duplicate', () => ctx.duplicateCue()), button('Delete cue', () => ctx.deleteCue(), 'danger'))));

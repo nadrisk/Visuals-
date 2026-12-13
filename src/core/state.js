@@ -1,6 +1,7 @@
 // Project data, undo / redo and autosave. The 3D world reads this every frame, so most edits
 // need nothing more than changing the data.
 import { defaultArray, defaultMotion } from '../scene/motion.js';
+import { upgradeCue } from '../scene/camera.js';
 
 export const SCHEMA = 'studio-1';
 
@@ -119,7 +120,7 @@ export const duration = (p) => (p.song && p.song.duration) || p.length;
 // Fill in fields added after a project was first saved.
 export function upgrade(p) {
   p.name = p.name || 'Untitled';
-  p.cues = p.cues || [];
+  p.cues = (p.cues || []).map(upgradeCue);
   p.cam = { snap: 'bar', loop: false, drift: 1.5, ...p.cam };
   p.rig = { ...defaultRig(), ...p.rig };
   p.lightEvents = p.lightEvents || [];

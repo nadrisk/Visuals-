@@ -5,7 +5,7 @@ import * as projects from './core/projects.js';
 import { audio, loadSong, clearSong, detectTempo, play, stop, playhead, findHits, FR } from './core/audio.js';
 import { newLightEvent } from './scene/rhythm.js';
 import { MOODS } from './scene/lights.js';
-import { newCue, sortedCues, snapTime, cameraState, autoCues, LENSES } from './scene/camera.js';
+import { newCue, sortedCues, snapTime, cameraState, autoCues, LENSES, ELEV_MIN, ELEV_MAX } from './scene/camera.js';
 import { World, ASPECTS } from './scene/world.js';
 import { separate } from './scene/objects.js';
 import { PANELS, fmtTime, fmtDur } from './ui/panels.js';
@@ -134,10 +134,13 @@ const ctx = {
 function viewAt(t) {
   const p = state.project, vp = $('#viewport'), st = cameraState(p, world.objects, t, duration(p), vp.clientWidth / Math.max(1, vp.clientHeight));
   if (!st) return { az: Math.round(((p.view.az + (p.view.orbit ? t * 6 : 0) + 540) % 360) - 180), elev: p.view.elev, dist: 0.75, lens: 'normal' };
-  const [, , , , az, elev, dist, fov] = st.s;
-  const lens = Object.entries(LENSES).reduce((a, b) => (Math.abs(b[1] - fov) < Math.abs(a[1] - fov) ? b : a))[0];
+  const [, , , , az, elev, dist, fov, , fish, roll, tilt] = st.s;
+  const lens = fish > 0.5 ? 'fisheye' : Object.entries(LENSES).filter(([k]) => k !== 'fisheye').reduce((a, b) => (Math.abs(b[1] - fov) < Math.abs(a[1] - fov) ? b : a))[0];
   const active = sortedCues(p).filter((c) => c.t <= t).pop();
-  return { az: Math.round((((az % 360) + 540) % 360) - 180), elev: Math.round(elev), dist: Math.round(dist * 100) / 100, lens, focus: active ? active.focus : 'scene' };
+  return {
+    az: Math.round((((az % 360) + 540) % 360) - 180), elev: Math.round(elev), dist: Math.round(dist * 100) / 100, lens, roll: Math.round(roll), tilt: Math.round(tilt),
+    focus: active ? active.focus : 'scene',
+  };
 }
 
 // ---------- panels & tabs ----------
@@ -207,7 +210,7 @@ canvas.addEventListener('pointermove', (e) => {
   }
   if (!down.moved) return;
   const az = (((down.az - dx * 0.4) % 360) + 540) % 360 - 180;
-  if (down.cue) live((q) => { const c = q.cues.find((x) => x.id === down.cue); if (c) { c.az = az; c.elev = Math.max(0, Math.min(85, down.el + dy * 0.25)); } });
+  if (down.cue) live((q) => { const c = q.cues.find((x) => x.id === down.cue); if (c) { c.az = az; c.elev = Math.max(ELEV_MIN, Math.min(ELEV_MAX, down.el + dy * 0.25)); } });
   else quiet((q) => { q.view.az = az; q.view.elev = Math.max(2, Math.min(70, down.el + dy * 0.25)); });
 });
 canvas.addEventListener('pointerup', () => {

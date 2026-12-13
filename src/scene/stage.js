@@ -2,11 +2,28 @@
 import {
   Engine, Scene, Color3, Color4, Vector3, MeshBuilder, PBRMaterial, DynamicTexture, Layer, Texture,
   EquiRectangularCubeTexture, MirrorTexture, Plane, DefaultRenderingPipeline, SSAO2RenderingPipeline,
-  ImageProcessingConfiguration, FreeCamera, ColorCurves,
+  ImageProcessingConfiguration, FreeCamera, ColorCurves, PostProcess, ShaderStore,
 } from './bjs.js';
 import { assetGet } from '../core/store.js';
 
 const hex = (h) => Color3.FromHexString(h || '#000000');
+
+// Fisheye lens: the scene is rendered wide and straight, then bent so the middle bulges toward
+// the lens and the edges squeeze (equidistant fisheye), with the dark corners of a skate fisheye.
+ShaderStore.ShadersStore.fisheyeFragmentShader = `
+precision highp float;
+varying vec2 vUV;
+uniform sampler2D textureSampler;
+uniform float strength, tanC, aspect;
+void main(void) {
+  vec2 p = (vUV - 0.5) * 2.0; p.x *= aspect;
+  float rmax = length(vec2(aspect, 1.0)), r = length(p) / rmax;
+  float rs = tan(r * atan(tanC)) / tanC;
+  vec2 q = r > 1e-5 ? p * (rs / r) : p; q.x /= aspect;
+  vec4 c = texture2D(textureSampler, mix(vUV, q * 0.5 + 0.5, strength));
+  float vig = 1.0 - strength * 0.9 * smoothstep(0.8, 1.0, r);
+  gl_FragColor = vec4(c.rgb * vig, c.a);
+}`;
 
 // ⚡ Fast keeps everything light enough for live preview; ✨ Hyperreal spends time on quality.
 export const MODES = {
@@ -50,6 +67,13 @@ export class Stage {
     pp.samples = 4; pp.fxaaEnabled = true;
     pp.bloomEnabled = true; pp.bloomThreshold = 0.8; pp.bloomWeight = 0.35; pp.bloomKernel = 64; pp.bloomScale = 0.5;
 
+    this.fish = 0; this.fishTan = 1; this.fishOn = false;
+    this.fishPP = new PostProcess('fisheye', 'fisheye', ['strength', 'tanC', 'aspect'], null, 1, cam);
+    this.fishPP.onApply = (fx) => {
+      fx.setFloat('strength', this.fish); fx.setFloat('tanC', this.fishTan); fx.setFloat('aspect', this.engine.getAspectRatio(cam));
+    };
+    cam.detachPostProcess(this.fishPP);
+
     this.bgTex = new DynamicTexture('bgTex', { width: 256, height: 256 }, scene, false);
     this.bgLayer = new Layer('bg', null, scene, true); this.bgLayer.texture = this.bgTex;
 
@@ -57,6 +81,13 @@ export class Stage {
     this.ssao = null; this.env = null; this.floor = null; this.mirror = null;
     this.envSig = ''; this.worldSig = '';
     this.casters = () => [];
+  }
+
+  // Lens bend of this frame (set by the camera). The extra pass only runs while it is needed.
+  syncLens() {
+    const cam = this.camera, want = (cam.fish || 0) > 0.002;
+    this.fish = cam.fish || 0; this.fishTan = cam.fishTan || 1;
+    if (want !== this.fishOn) { this.fishOn = want; if (want) cam.attachPostProcess(this.fishPP); else cam.detachPostProcess(this.fishPP); }
   }
 
   setMode(mode) {

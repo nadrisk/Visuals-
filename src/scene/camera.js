@@ -3,22 +3,80 @@
 // curve whose speed stays continuous through every cue. All values are bounded and the camera
 // always aims at its subject, so no position can be "wrong".
 import { Vector3 } from './bjs.js';
+import { trig } from './rhythm.js';
 
 const D2R = Math.PI / 180;
-export const LENSES = { wide: 70, normal: 45, tele: 28 };
-export const HEIGHTS = [['worm', "Worm's eye", 2], ['eye', 'Eye level', 12], ['high', 'High', 35], ['bird', "Bird's eye", 72]];
+// vertical field of view of each lens. Fisheye renders wide, then bends the picture (stage.js).
+export const LENSES = { fisheye: 88, ultra: 95, wide: 70, normal: 45, tele: 28, long: 12 };
+export const LENS_LIST = [['fisheye', 'Fisheye'], ['ultra', 'Ultra'], ['wide', 'Wide'], ['normal', 'Normal'], ['tele', 'Tele'], ['long', 'Long']];
+export const HEIGHTS = [['under', 'Floor', -12], ['eye', 'Eye level', 12], ['high', 'High', 35], ['bird', "Bird's eye", 72], ['top', 'Top-down', 89]];
+export const ELEV_MIN = -25, ELEV_MAX = 89;
 export const TRANSITIONS = [['glide', 'Glide'], ['cut', 'Cut'], ['push', 'Push through']];
 const PUSH_TIME = 1.6; // seconds of dive before / emerge after a push-through cue
 
+// One-tap camera setups. Each sets only the values it lists.
+export const SHOTS = [
+  ['skate', 'Skate low', { elev: -6, dist: 0.12, lens: 'fisheye', roll: 0, tilt: 8 }],
+  ['worm', "Worm's eye", { elev: -18, dist: 0.3, lens: 'ultra', roll: 0, tilt: 22 }],
+  ['top', 'Top-down', { elev: 89, dist: 0.7, lens: 'normal', roll: 0, tilt: 0 }],
+  ['dutch', 'Dutch', { roll: 28 }],
+  ['macro', 'Macro', { dist: 0, lens: 'normal', tilt: 0 }],
+  ['far', 'Far tele', { elev: 5, dist: 1, lens: 'long', roll: 0, tilt: 0 }],
+  ['flip', 'Upside-down', { roll: 180 }],
+  ['clean', 'Clean', { elev: 12, dist: 0.75, lens: 'normal', roll: 0, tilt: 0 }],
+];
+
+// How the camera moves while a cue plays (on top of travelling between cues).
+export const MOVES = [
+  ['none', 'None'], ['still', 'Still'], ['orbit', 'Orbit'], ['push', 'Push in'], ['fall', 'Fall'], ['tumble', 'Tumble'],
+  ['skate', 'Skate'], ['pan', 'Pan'], ['tilt', 'Tilt'], ['whip', 'Whip'], ['vertigo', 'Vertigo'],
+];
+export const MOVE_HINT = {
+  none: 'No extra motion: the camera only drifts and travels between cues.',
+  still: 'Like a painting: almost still, breathing very slightly.',
+  orbit: 'Turntable: circles the subject. Negative speed goes the other way.',
+  push: 'A continuous forward track toward the subject.',
+  fall: 'Endless zoom with a slow roll: falling and flying at once.',
+  tumble: 'Chaotic tumbling camera. Great for a break that breaks the rhythm.',
+  skate: 'Handheld follow cam: circles fast and low with a bit of shake. Best with the Fisheye lens.',
+  pan: 'The camera turns slowly across the scene.',
+  tilt: 'The camera tilts slowly from low to high.',
+  whip: 'A fast whip-pan that lands on this view.',
+  vertigo: 'Dolly zoom: the subject stays the same size while the world stretches behind it. Negative speed squeezes it.',
+};
+export const defaultFx = () => ({ on: 'kick', zoom: 0, roll: 0, shake: 0, cuts: 0 });
+export const STUTTERS = [[0, 'Off'], [12, '12 fps'], [8, '8 fps'], [6, '6 fps']];
+
 export function newCue(t, v = {}) {
-  return { id: Math.random().toString(36).slice(2, 9), t, name: 'Cue', trans: 'glide', focus: 'scene', az: -30, elev: 12, dist: 0.75, lens: 'normal', ...v };
+  return {
+    id: Math.random().toString(36).slice(2, 9), t, name: 'Cue', trans: 'glide', focus: 'scene', az: -30, elev: 12, dist: 0.75, lens: 'normal',
+    roll: 0, tilt: 0, move: 'none', speed: 1, fx: defaultFx(), stutter: 0, ...v,
+  };
+}
+// fill in camera fields added after a cue was saved
+export function upgradeCue(c) {
+  if (c.lens === undefined || !(c.lens in LENSES)) c.lens = 'normal';
+  c.roll = c.roll || 0; c.tilt = c.tilt || 0; c.move = c.move || 'none'; c.speed = c.speed ?? 1; c.stutter = c.stutter || 0;
+  c.fx = { ...defaultFx(), ...c.fx };
+  return c;
+}
+
+// Fisheye: center magnification of the bend, used so a fisheye cue frames like the other lenses.
+export const fishTan = (fovDeg, aspect) => Math.tan((fovDeg * D2R) / 2) * Math.hypot(aspect, 1);
+const fishMag = (fovDeg, aspect) => { const T = fishTan(fovDeg, aspect); return T / Math.atan(T); };
+
+// Frame-rate stutter of the cue playing at t: time held on a coarser frame grid.
+export function stutterTime(project, t) {
+  let c = null; for (const q of project.cues) if (q.t <= t + 1e-6 && (!c || q.t > c.t)) c = q;
+  const f = c && c.stutter; if (!f) return t;
+  return c.t + Math.floor((t - c.t) * f + 1e-6) / f;
 }
 
 export const sortedCues = (p) => [...p.cues].sort((a, b) => a.t - b.t);
 
 // Distance at which the subject's bounding boxes exactly fill the frame from this direction.
 export function fitDistance(project, objects, focusId, C, azDeg, elDeg, fovDeg, aspect) {
-  const a = azDeg * D2R, e = Math.max(0, Math.min(85, elDeg)) * D2R;
+  const a = azDeg * D2R, e = Math.max(ELEV_MIN, Math.min(ELEV_MAX, elDeg)) * D2R;
   const dir = new Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
   const right = Vector3.Cross(dir, Vector3.Up()).normalize(), up = Vector3.Cross(right, dir).normalize();
   const tv = Math.tan((fovDeg * D2R) / 2), th = tv * aspect;
@@ -37,8 +95,9 @@ export function fitDistance(project, objects, focusId, C, azDeg, elDeg, fovDeg, 
 // Numeric camera state of a cue: target center, radius, angles, distance setting, field of view, fit distance.
 function cueState(cue, project, objects, aspect) {
   const focus = cue.focus !== 'scene' && project.objects.some((o) => o.id === cue.focus && !o.hidden) ? cue.focus : null;
-  const b = objects.bounds(project, focus), fov = LENSES[cue.lens] || 45;
-  return [b.C.x, b.C.y, b.C.z, b.R, cue.az, cue.elev, cue.dist, fov, fitDistance(project, objects, focus, b.C, cue.az, cue.elev, fov, aspect)];
+  const b = objects.bounds(project, focus), fov = LENSES[cue.lens] || 45, fish = cue.lens === 'fisheye' ? 1 : 0;
+  const fit = fitDistance(project, objects, focus, b.C, cue.az, cue.elev, fov, aspect) * (fish ? fishMag(fov, aspect) : 1);
+  return [b.C.x, b.C.y, b.C.z, b.R, cue.az, cue.elev, cue.dist, fov, fit, fish, cue.roll || 0, cue.tilt || 0];
 }
 // distance setting → multiple of the exact fit: 0 = macro, 0.72 = fills the frame, 1 = some air around
 export const distScale = (d) => 0.35 + 0.9 * Math.max(0, Math.min(1, d));
@@ -104,22 +163,84 @@ export function cameraState(project, objects, t, duration, aspect = 16 / 9) {
   return { s, push };
 }
 
-// Point the camera. b = whole-scene bounds (used without cues), view = preview orbit settings.
-export function placeCamera(cam, project, objects, t, aspect, duration) {
+// Smooth wobble in -1..1 (sum of sines: no randomness, so preview and export match).
+const wob = (x, k = 0) => Math.sin(x * 1.3 + k) * 0.5 + Math.sin(x * 2.71 + k * 2.1) * 0.3 + Math.sin(x * 5.93 + k * 3.7) * 0.2;
+const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+
+// Extra motion of the cue playing now. u = seconds into the cue, h = cue length.
+function moveMods(c, u, h, m) {
+  const s = c.speed ?? 1;
+  switch (c.move) {
+    case 'still': m.az += 1.4 * wob(u * 0.25 * s); m.elev += 0.9 * wob(u * 0.2 * s, 3); m.dist *= 1 + 0.02 * wob(u * 0.3 * s, 5); break;
+    case 'orbit': m.az += 14 * s * u; break;
+    case 'push': m.dist *= Math.max(0.2, Math.exp(-0.16 * Math.abs(s) * u)); break;
+    case 'fall': m.dist *= Math.max(0.12, Math.exp(-0.22 * Math.abs(s) * u)); m.fov *= Math.max(0.45, Math.exp(-0.07 * Math.abs(s) * u)); m.roll += 16 * s * u; break;
+    case 'tumble': {
+      const x = u * Math.abs(s);
+      m.roll += 150 * wob(x * 0.9, 1) + 35 * s * u; m.az += 70 * wob(x * 0.7, 2); m.elev += 22 * wob(x * 0.8, 4); m.dist *= 1 + 0.25 * wob(x, 6); break;
+    }
+    case 'skate': m.az += 32 * s * u; m.shake += 0.7; m.roll += 5 * wob(u * 1.7, 7); m.elev += 3 * wob(u * 1.1, 8); break;
+    case 'pan': m.yaw += 12 * s * (2 * smooth(u / Math.max(1, h)) - 1); break;
+    case 'tilt': m.pitch += 10 * s * (2 * smooth(u / Math.max(1, h)) - 1); break;
+    case 'whip': { const w = 0.32 / Math.max(0.2, Math.abs(s)), k = Math.min(1, u / w); m.yaw += 80 * Math.sign(s || 1) * (1 - k) ** 3; break; }
+    case 'vertigo': {
+      const f0 = m.fov0, f = Math.max(8, Math.min(115, f0 * Math.exp(0.12 * s * u)));
+      m.dist *= Math.tan((f0 * D2R) / 2) / Math.tan((f * D2R) / 2); m.fov *= f / f0; m.keepSize = true; break;
+    }
+    default:
+  }
+}
+
+// Beat camera FX: zoom punch, roll kick, shake and beat cuts on the chosen trigger.
+function fxMods(fx, t, ctx, safe, m) {
+  if (!fx || !ctx || !(fx.zoom || fx.roll || fx.shake || fx.cuts)) return;
+  const h = trig(ctx, fx.on, t, safe && fx.cuts > 0);
+  if (h.dt > 1e8) return;
+  const env = h.v * Math.exp(-h.dt / 0.14);
+  m.fov *= 1 - 0.3 * fx.zoom * env;
+  m.roll += 12 * fx.roll * env * (h.k % 2 ? 1 : -1);
+  m.shake += fx.shake * env * 3;
+  if (fx.cuts) { const k = ((h.k % 4) + 4) % 4; m.az += [0, 40, -35, 75][k] * fx.cuts; m.elev += [0, 6, -4, 10][k] * fx.cuts; }
+}
+
+// Point the camera. ctx = { hits, bpm, offset } for beat FX; safe = flash-safe.
+export function placeCamera(cam, project, objects, t, aspect, duration, ctx = null, safe = true) {
   const st = cameraState(project, objects, t, duration, aspect);
-  let cx, cy, cz, R, az, elev, d, fov, fit, push = 1, guard = true;
+  let cx, cy, cz, R, az, elev, d, fov, fit, fish = 0, roll = 0, tilt = 0, push = 1, guard = true;
+  const m = { az: 0, elev: 0, dist: 1, fov: 1, roll: 0, yaw: 0, pitch: 0, shake: 0, fov0: 45 };
   if (st) {
-    [cx, cy, cz, R, az, elev, d, fov, fit] = st.s; push = st.push; guard = push > 0.99;
+    [cx, cy, cz, R, az, elev, d, fov, fit, fish, roll, tilt] = st.s; push = st.push; guard = push > 0.99;
+    const cues = sortedCues(project);
+    let i = -1; for (let k = 0; k < cues.length; k++) if (cues[k].t <= t + 1e-6) i = k;
+    if (i >= 0) {
+      const c = cues[i], nx = cues[i + 1], u = t - c.t, h = (nx ? nx.t : duration) - c.t;
+      m.fov0 = fov;
+      moveMods(c, u, h, m);
+      // ease the move out before gliding to the next cue, and in after gliding here
+      let w = 1;
+      if (nx && nx.trans === 'glide') { const r = Math.min(1.5, h * 0.35); w *= 1 - smooth((u - (h - r)) / r); }
+      if (i > 0 && c.trans === 'glide') w *= smooth(u / Math.min(0.6, h * 0.2));
+      m.az *= w; m.elev *= w; m.roll *= w; m.yaw *= w; m.pitch *= w; m.shake *= w;
+      m.dist = 1 + (m.dist - 1) * w; m.fov = 1 + (m.fov - 1) * w;
+      fxMods(c.fx, t, ctx, safe, m);
+    }
   } else {
     const b = objects.bounds(project), v = project.view;
     ({ x: cx, y: cy, z: cz } = b.C); R = b.R;
     az = v.az + (v.orbit ? t * 6 : 0); elev = v.elev; d = 0.75; fov = 45;
     fit = fitDistance(project, objects, null, b.C, az, elev, fov, aspect);
   }
+  az += m.az; elev = Math.max(ELEV_MIN, Math.min(ELEV_MAX, elev + m.elev));
+  fov = Math.max(6, Math.min(120, fov * m.fov));
+  let dist = fit * distScale(d) * push * m.dist;
+  if (guard && dist < R * 0.8) {
+    // dolly zoom reached the closest allowed distance: narrow the lens instead, so the size holds
+    if (m.keepSize) fov = 2 * Math.atan(Math.tan((fov * D2R) / 2) * (dist / (R * 0.8))) / D2R;
+    dist = R * 0.8;
+  }
   cam.fov = fov * D2R;
-  let dist = fit * distScale(d) * push;
-  if (guard) dist = Math.max(dist, R * 0.8);
-  const a = az * D2R, e = Math.max(0, Math.min(85, elev)) * D2R;
+  cam.fish = Math.max(0, Math.min(1, fish)); cam.fishTan = fishTan(fov, aspect);
+  const a = az * D2R, e = elev * D2R;
   const C = new Vector3(cx, cy, cz);
   const pos = new Vector3(cx + Math.sin(a) * Math.cos(e) * dist, cy + Math.sin(e) * dist, cz - Math.cos(a) * Math.cos(e) * dist);
   // never below the floor, never inside another object
@@ -130,8 +251,17 @@ export function placeCamera(cam, project, objects, t, aspect, duration) {
     if (len < r && Vector3.Distance(oc, C) > 1e-3) pos.copyFrom(oc.add(dv.scale(r / Math.max(len, 1e-4))));
   }
   pos.y = Math.max(0.08, pos.y);
+  // straight down: nudge sideways a hair so the view keeps its orientation
+  if (Math.abs(pos.x - C.x) + Math.abs(pos.z - C.z) < 1e-3) pos.z -= 1e-3;
   cam.position.copyFrom(pos);
   cam.setTarget(C);
+  // handheld shake: a few small, fast wobbles of the aim
+  const sh = m.shake;
+  const yaw = m.yaw + (sh ? sh * 0.9 * wob(t * 4.1, 11) + sh * 0.35 * wob(t * 17, 13) : 0);
+  const pitch = tilt + m.pitch + (sh ? sh * 0.7 * wob(t * 3.7, 17) + sh * 0.3 * wob(t * 19, 19) : 0);
+  cam.rotation.y += yaw * D2R;
+  cam.rotation.x -= pitch * D2R;
+  cam.rotation.z = (roll + m.roll) * D2R;
 }
 
 // ---- snapping ----
@@ -185,19 +315,22 @@ export function autoCues(project, curves, FR) {
     for (let b = marks[i] + 16; marks[i + 1] - b >= 6; b += 16) picked.push({ b, kind: 'part' });
   }
   picked.sort((x, y) => x.b - y.b);
+  const fx = (v) => ({ ...defaultFx(), ...v });
   const LOOKS = {
-    intro: { trans: 'glide', elev: 10, dist: 0.9, lens: 'normal', rhythm: { mode: 'hold', trigger: 'beat', level: 0.3 } },
-    build: { trans: 'glide', elev: 28, dist: 0.6, lens: 'normal', rhythm: { mode: 'build', trigger: 'beat', level: 0.9 } },
-    drop: { trans: 'push', elev: 4, dist: 0.45, lens: 'wide', rhythm: { mode: 'slam', trigger: 'kick', level: 1 } },
-    break: { trans: 'cut', elev: 60, dist: 0.8, lens: 'tele', rhythm: { mode: 'hold', trigger: 'beat', level: 0.12 } },
-    part: { trans: 'glide', elev: 16, dist: 0.65, lens: 'normal', rhythm: { mode: 'chase', trigger: 'kick', level: 0.8 } },
+    intro: { trans: 'glide', elev: 10, dist: 0.9, lens: 'normal', move: 'still', rhythm: { mode: 'hold', trigger: 'beat', level: 0.3 } },
+    build: { trans: 'glide', elev: 28, dist: 0.6, lens: 'wide', move: 'push', fx: fx({ on: 'beat', zoom: 0.25 }), rhythm: { mode: 'build', trigger: 'beat', level: 0.9 } },
+    drop: { trans: 'push', elev: -6, dist: 0.12, lens: 'fisheye', tilt: 8, move: 'skate', fx: fx({ on: 'kick', zoom: 0.6, shake: 0.35 }), rhythm: { mode: 'slam', trigger: 'kick', level: 1 } },
+    break: { trans: 'cut', elev: 5, dist: 1, lens: 'long', move: 'still', rhythm: { mode: 'hold', trigger: 'beat', level: 0.12 } },
+    tumble: { trans: 'cut', elev: 30, dist: 0.55, lens: 'ultra', move: 'tumble', speed: 1.2, rhythm: { mode: 'hold', trigger: 'beat', level: 0.12 } },
+    part: { trans: 'glide', elev: 16, dist: 0.65, lens: 'normal', move: 'orbit', speed: 0.6, fx: fx({ on: 'kick', roll: 0.4 }), rhythm: { mode: 'chase', trigger: 'kick', level: 0.8 } },
+    part2: { trans: 'cut', elev: 70, dist: 0.6, lens: 'tele', roll: 22, move: 'pan', fx: fx({ on: 'bar', cuts: 0.8 }), rhythm: { mode: 'chase', trigger: 'kick', level: 0.8 } },
   };
   const visible = project.objects.filter((o) => !o.hidden).sort((a, b) => b.size - a.size);
   const out = [newCue(s.offset, { name: 'Intro', az: -35, ...LOOKS.intro })];
   let az = -35, drops = 0, parts = 0;
   for (const c of picked) {
-    const look = { ...LOOKS[c.kind], rhythm: { ...LOOKS[c.kind].rhythm } };
-    if (c.kind === 'part' && parts++ % 2) { look.elev = 30; look.dist = 0.5; }
+    const kind = c.kind === 'part' && parts++ % 2 ? 'part2' : c.pre ? 'tumble' : c.kind;
+    const look = { ...LOOKS[kind], rhythm: { ...LOOKS[kind].rhythm } };
     az += c.kind === 'drop' ? 110 : c.kind === 'break' ? 160 : 55;
     const focus = c.kind === 'drop' && visible.length > 1 && drops++ % 2 ? visible[(drops >> 1) % visible.length].id : 'scene';
     out.push(newCue(s.offset + c.b * bar, { name: c.kind[0].toUpperCase() + c.kind.slice(1), az: ((((az + 180) % 360) + 360) % 360) - 180, focus, ...look }));
