@@ -77,6 +77,7 @@ export function mountTimeline(canvas, ctx) {
       const on = q.id === state.cue, room = (i + 1 < cues.length ? X(cues[i + 1].t) : W + 999) - x - 14;
       g.fillStyle = on ? '#4aa3ff' : '#c8c8c8';
       g.beginPath(); g.moveTo(x, cy - 7); g.lineTo(x + 7, cy); g.lineTo(x, cy + 7); g.lineTo(x - 7, cy); g.fill();
+      if (q.objs && Object.keys(q.objs).length) { g.fillStyle = '#ffb14a'; g.beginPath(); g.arc(x, cy - 9, 2, 0, Math.PI * 2); g.fill(); } // object keys here
       g.fillStyle = on ? '#fff' : '#9a9a9a'; g.font = (on ? '600 ' : '') + '10px system-ui';
       const label = TRANS_MARK[q.trans] + q.name;
       if (on || g.measureText(label).width < room) g.fillText(label, x + 9, cy + 3.5);

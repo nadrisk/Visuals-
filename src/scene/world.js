@@ -30,10 +30,11 @@ export class World {
 
   frame(project, t, aspect) {
     this.stage.syncWorld(project.world);
-    this.objects.evaluate(project);
-    const b = this.objects.bounds(project), mood = MOODS[project.look.mood] || MOODS.studio, s = project.song;
+    const s = project.song, actx = { hits: audio.hits, bpm: s ? s.bpm : 120, offset: s ? s.offset : 0 };
+    this.objects.evaluate(project, t, actx);
+    const b = this.objects.bounds(project), mood = MOODS[project.look.mood] || MOODS.studio;
     this.rig.build(project.rig.preset, b.C, b.R);
-    const L = evalLight(project, t, { hits: audio.hits, bpm: s ? s.bpm : 120, offset: s ? s.offset : 0 }, this.rig.fixtures.length, project.look.rigColors || mood.rig);
+    const L = evalLight(project, t, actx, this.rig.fixtures.length, project.look.rigColors || mood.rig);
     this.lights.update(project.look, b, L.dim);
     this.stage.applyGrade(project.grade, mood);
     this.camera(project, b, t, aspect);

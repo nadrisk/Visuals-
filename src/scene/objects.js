@@ -4,7 +4,7 @@
 // height that can never reach the floor. Objects only turn around the vertical axis, so these
 // rules are exact.
 import {
-  MeshBuilder, TransformNode, PBRMaterial, Color3, Vector3, Texture, FilesInputStore, ImportMeshAsync, VertexBuffer,
+  MeshBuilder, TransformNode, PBRMaterial, Color3, Vector3, Quaternion, Matrix, Texture, FilesInputStore, ImportMeshAsync, VertexBuffer,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/OBJ/index.js';
 import '@babylonjs/loaders/glTF/index.js';
@@ -12,6 +12,7 @@ import '@babylonjs/loaders/STL/index.js';
 import { buildText, extrudeLoops, imageLoops } from './extrude.js';
 import { makeMaterial, applySurface } from './materials.js';
 import { assetGet } from '../core/store.js';
+import { arrayOffsets, keyState, reaction, swapState, spinAngle } from './motion.js';
 
 const D2R = Math.PI / 180;
 const MODEL_EXT = /\.(glb|gltf|obj|stl)$/i;
@@ -95,6 +96,7 @@ export class Objects {
   }
 
   dispose(n) {
+    this.clearCopies(n);
     n.root.dispose(false, true);
     if (n.mat) n.mat.dispose();
     if (n.plinth) n.plinth.dispose();
@@ -177,12 +179,23 @@ export class Objects {
   }
 
   // Footprint (circle on the floor) and vertical extent, for overlap checks and the floor pad.
-  footprint(o) {
+  footprint(o, depth = 0) {
     const n = this.nodes.get(o.id);
     const hx = n ? n.hx : 0.5, hy = n ? n.hy : 0.5, hz = n ? n.hz : 0.5, s = o.size;
-    const r = Math.hypot(hx, hz) * s;
-    const base = baseHeight(o);
-    return { r: o.place === 'plinth' ? r * 1.15 : r, y0: o.place === 'float' ? base : 0, y1: base + hy * 2 * s, hy: hy * s, base };
+    const r1 = Math.hypot(hx, hz) * s * (o.place === 'plinth' ? 1.15 : 1), h = hy * 2 * s;
+    const base = this.baseOf(o, depth);
+    let r = r1, top = h;
+    const offs = arrayOffsets(o.array, r1, h);
+    if (offs.length > 1) for (const q of offs) { r = Math.max(r, Math.hypot(q.x, q.z) + r1); top = Math.max(top, q.y + h); }
+    return { r, r1, offs, y0: o.place === 'float' || o.place === 'on' ? base : 0, y1: base + top, hy: hy * s, base };
+  }
+  // Height of an object's lowest point. 'on' = sits on top of another object.
+  baseOf(o, depth = 0) {
+    if (o.place === 'on') {
+      const t = this.project && this.project.objects.find((x) => x.id === o.on);
+      return t && depth < 8 ? this.footprint(t, depth + 1).y1 : 0;
+    }
+    return baseHeight(o);
   }
 
   // Bounds of everything visible: {C, R} for camera and lights.
@@ -200,17 +213,60 @@ export class Objects {
     return { C, R: Math.max(0.6, Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2) };
   }
 
-  evaluate(project) {
+  // Instances for the copies of an object; rebuilt only when the number of copies changes.
+  clearCopies(n) { for (const c of n.copies || []) c.node.dispose(); n.copies = []; }
+  ensureCopies(n, count) {
+    const want = count - 1;
+    if ((n.copies || []).length === want && n.copyMeshes === n.meshes && n.copyPlinth === !!n.plinth) return;
+    this.clearCopies(n); n.copyMeshes = n.meshes; n.copyPlinth = !!n.plinth;
+    if (want <= 0) return;
+    // each mesh's transform relative to the object's root, so instances reproduce the hierarchy
+    n.root.computeWorldMatrix(true);
+    const inv = n.root.getWorldMatrix().clone().invert();
+    const rel = n.meshes.map((m) => { m.computeWorldMatrix(true); return m.getWorldMatrix().multiply(inv); });
+    for (let i = 0; i < want; i++) {
+      const node = new TransformNode(n.root.name + '-copy' + i, this.scene), insts = [];
+      n.meshes.forEach((m, j) => {
+        const inst = m.createInstance(m.name + '-c' + i); inst.parent = node; inst.metadata = m.metadata; inst.isPickable = true;
+        const sc = new Vector3(), q = new Quaternion(), tr = new Vector3(); rel[j].decompose(sc, q, tr);
+        inst.scaling = sc; inst.rotationQuaternion = q; inst.position = tr; insts.push(inst);
+      });
+      const pl = n.plinth ? n.plinth.createInstance(n.plinth.name + '-c' + i) : null;
+      if (pl) pl.metadata = n.plinth.metadata;
+      n.copies.push({ node, insts, plinth: pl });
+    }
+  }
+
+  // Place everything for time t. ctx = { hits, bpm, offset } for beat reactions.
+  evaluate(project, t = 0, ctx = { bpm: 120, offset: 0 }) {
+    this.project = project;
+    const swap = swapState(project, t, ctx);
     for (const o of project.objects) {
       const n = this.nodes.get(o.id); if (!n || !n.ready) continue;
-      n.root.setEnabled(!o.hidden);
-      if (n.plinth) n.plinth.setEnabled(!o.hidden);
-      if (o.hidden) continue;
-      const f = this.footprint(o);
-      n.root.scaling.setAll(o.size);
-      n.root.rotation.set(0, o.turn * D2R, 0);
-      n.root.position.set(o.x, f.base + f.hy, o.z);
-      if (n.plinth) { n.plinth.scaling.set(f.r, o.plinth, f.r); n.plinth.position.set(o.x, o.plinth / 2, o.z); }
+      const f = this.footprint(o), offs = f.offs;
+      this.ensureCopies(n, offs.length);
+      const all = [{ node: n.root, plinth: n.plinth }, ...n.copies];
+      if (o.hidden) { for (const c of all) { c.node.setEnabled(false); if (c.plinth) c.plinth.setEnabled(false); } continue; }
+      const k = keyState(project, o.id, t), m = o.motion;
+      let show = k.show;
+      if (swap && m && m.mode === 'swap') show *= swap.on === o.id ? swap.pop : 0;
+      const turn0 = o.turn + k.turn + spinAngle(m, t, ctx.bpm), a = turn0 * D2R, ca = Math.cos(a), sa = Math.sin(a);
+      const ox = o.place === 'on' ? (project.objects.find((x) => x.id === o.on) || o).x : o.x;
+      const oz = o.place === 'on' ? (project.objects.find((x) => x.id === o.on) || o).z : o.z;
+      offs.forEach((q, i) => {
+        const c = all[i]; if (!c) return;
+        const r = reaction(m, t - i * (m ? m.ripple : 0), ctx);
+        const sz = o.size * k.size * r.size * show;
+        c.node.setEnabled(sz > 1e-3);
+        if (c.plinth) c.plinth.setEnabled(show > 1e-3);
+        if (sz <= 1e-3) return;
+        const grow = k.size * r.size;
+        const px = ox + (q.x * ca + q.z * sa) * grow, pz = oz + (-q.x * sa + q.z * ca) * grow;
+        c.node.scaling.setAll(sz);
+        c.node.rotation.set(0, (turn0 + q.rot + r.turn) * D2R, 0);
+        c.node.position.set(px, f.base + k.lift + r.lift + q.y * grow + f.hy * k.size * r.size * show, pz);
+        if (c.plinth) { c.plinth.scaling.set(f.r1, o.plinth, f.r1); c.plinth.position.set(px, o.plinth / 2, pz); }
+      });
       if (n.mat) applySurface(n.mat, o.material);
     }
   }
@@ -233,7 +289,8 @@ export function baseHeight(o) {
 // (if nothing is moving, overlapping pairs share the push).
 export function separate(project, objects, moving) {
   if (project.allowOverlap) return;
-  const list = project.objects.filter((o) => !o.hidden);
+  for (const o of project.objects) if (o.place === 'on') { const t = project.objects.find((x) => x.id === o.on); if (t) { o.x = t.x; o.z = t.z; } }
+  const list = project.objects.filter((o) => !o.hidden && o.place !== 'on');
   const gap = 0.04;
   for (let it = 0; it < 12; it++) {
     let moved = false;
@@ -253,4 +310,5 @@ export function separate(project, objects, moving) {
     if (!moved) break;
   }
   for (const o of list) { o.x = Math.round(o.x * 1000) / 1000; o.z = Math.round(o.z * 1000) / 1000; }
+  for (const o of project.objects) if (o.place === 'on') { const t = project.objects.find((x) => x.id === o.on); if (t) { o.x = t.x; o.z = t.z; } }
 }

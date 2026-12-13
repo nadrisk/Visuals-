@@ -1,0 +1,96 @@
+// Object motion: copies (formations), states keyed on cues, beat reactions and slow spin.
+// Pure functions of (project, time), so preview and export always match. Motion never moves an
+// object below its base: size grows from the floor up, lift only goes up.
+import { sortedCues } from './camera.js';
+import { trig } from './rhythm.js';
+
+// ---- copies ----
+export const ARRAYS = [['none', 'None'], ['line', 'Line'], ['ring', 'Ring'], ['grid', 'Grid'], ['scatter', 'Scatter'], ['stack', 'Stack']];
+export const defaultArray = () => ({ kind: 'none', count: 6, spacing: 0.3, twist: 0, face: 'around', seed: 1 });
+export const MAX_COPIES = { line: 24, ring: 24, grid: 36, scatter: 36, stack: 12 };
+
+function rng(seed) { let s = (seed * 2654435761) >>> 0 || 1; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+
+// Offsets of every element (element 0 is the object itself), in world units around the object's
+// spot, before its turn. r1 = one element's footprint radius, h = its height.
+export function arrayOffsets(A, r1, h) {
+  if (!A || A.kind === 'none' || A.count < 2) return [{ x: 0, y: 0, z: 0, rot: 0 }];
+  const n = Math.min(A.count, MAX_COPIES[A.kind] || 24), d = 2 * r1 * (1 + A.spacing), out = [];
+  if (A.kind === 'line') for (let i = 0; i < n; i++) out.push({ x: (i - (n - 1) / 2) * d, y: 0, z: 0, rot: 0 });
+  else if (A.kind === 'ring') {
+    const R = d / (2 * Math.sin(Math.PI / n));
+    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; out.push({ x: Math.sin(a) * R, y: 0, z: -Math.cos(a) * R, rot: A.face === 'around' ? -(a * 180) / Math.PI : 0 }); }
+  } else if (A.kind === 'grid') {
+    const cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
+    for (let i = 0; i < n; i++) { const c = i % cols, r = Math.floor(i / cols); out.push({ x: (c - (cols - 1) / 2) * d, y: 0, z: (r - (rows - 1) / 2) * d, rot: 0 }); }
+  } else if (A.kind === 'scatter') {
+    const rand = rng(A.seed), Ra = d * (0.6 + 0.55 * Math.sqrt(n));
+    for (let i = 0; i < n; i++) {
+      let p = null;
+      for (let k = 0; k < 300 && !p; k++) {
+        const a = rand() * Math.PI * 2, rr = Math.sqrt(rand()) * Ra, x = Math.sin(a) * rr, z = Math.cos(a) * rr;
+        if (out.every((q) => Math.hypot(q.x - x, q.z - z) >= d)) p = { x, y: 0, z, rot: rand() * 360 };
+        else rand();
+      }
+      if (p) out.push(p);
+    }
+  } else if (A.kind === 'stack') for (let i = 0; i < n; i++) out.push({ x: 0, y: i * h * (1 + A.spacing), z: 0, rot: 0 });
+  out.forEach((o, i) => { o.rot += i * (A.twist || 0); });
+  return out;
+}
+
+// ---- cue keys: per-object states stored on cues, reached by each cue's "arrive by" ----
+export const NEUTRAL = { size: 1, turn: 0, lift: 0, show: 1 };
+const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+const lerp = (a, b, e) => ({ size: a.size + (b.size - a.size) * e, turn: a.turn + (b.turn - a.turn) * e, lift: a.lift + (b.lift - a.lift) * e, show: a.show + (b.show - a.show) * e });
+
+export function keyState(project, id, t) {
+  const cues = sortedCues(project);
+  let val = NEUTRAL;
+  for (let j = 0; j < cues.length; j++) {
+    const K = cues[j], k = K.objs && K.objs[id];
+    if (!k) continue;
+    if (t >= K.t) { val = { ...NEUTRAL, ...k }; continue; }
+    const tp = j > 0 ? cues[j - 1].t : 0, span = K.t - tp;
+    if (t < tp || span <= 0 || K.transition === 'cut') return val;
+    const u = (t - tp) / span;
+    const e = K.transition === 'push' ? smooth((u - 0.7) / 0.3) : smooth(u);
+    return lerp(val, { ...NEUTRAL, ...k }, e);
+  }
+  return val;
+}
+
+// ---- beat reactions ----
+export const REACTIONS = [['none', 'None'], ['pulse', 'Pulse'], ['hop', 'Hop'], ['spin', 'Spin step'], ['swap', 'Swap']];
+export const REACTION_HINT = {
+  none: 'Holds still (cue keys and Spin still apply).',
+  pulse: 'Swells bigger on each hit and settles back.',
+  hop: 'Jumps up on each hit and lands again.',
+  spin: 'Turns a step on each hit.',
+  swap: 'All objects set to Swap take turns: one shows at a time, the next one on each hit.',
+};
+export const defaultMotion = () => ({ mode: 'none', trigger: 'kick', amount: 0.6, ripple: 0, spin: 0 });
+
+export function reaction(m, t, ctx) {
+  const r = { size: 1, turn: 0, lift: 0 };
+  if (!m || m.mode === 'none' || m.mode === 'swap') return r;
+  const h = trig(ctx, m.trigger, t, false);
+  if (h.dt > 1e8) return r;
+  const a = m.amount;
+  if (m.mode === 'pulse') r.size = 1 + a * 0.3 * h.v * Math.exp(-h.dt / 0.14);
+  else if (m.mode === 'hop') { const T = 0.32; r.lift = h.dt < T ? a * 0.45 * h.v * Math.sin((Math.PI * h.dt) / T) : 0; }
+  else if (m.mode === 'spin') r.turn = (h.k + smooth(h.dt / 0.2)) * 90 * a;
+  return r;
+}
+
+// Swap group: which object is on, and how far its pop-in has got.
+export function swapState(project, t, ctx) {
+  const S = project.objects.filter((o) => !o.hidden && o.motion && o.motion.mode === 'swap');
+  if (S.length < 2) return null;
+  const h = trig(ctx, S[0].motion.trigger, t, false);
+  if (h.dt > 1e8) return { on: S[0].id, pop: 1 };
+  return { on: S[(h.k + 1) % S.length].id, pop: smooth(h.dt / 0.08) };
+}
+
+// Slow constant spin, in degrees per bar.
+export const spinAngle = (m, t, bpm) => (m && m.spin ? (m.spin * t) / (240 / (bpm || 120)) : 0);

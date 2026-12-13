@@ -15,6 +15,8 @@ import { MOODS } from '../scene/lights.js';
 import { FONTS } from '../scene/extrude.js';
 import { RESOLUTIONS, FPS, exportRange } from '../export/exporter.js';
 import { ASPECTS } from '../scene/world.js';
+import { ARRAYS, MAX_COPIES, REACTIONS, REACTION_HINT, keyState } from '../scene/motion.js';
+import { ARRANGE, arrange } from '../scene/arrange.js';
 
 const KIND_ICON = { shape: '◆', model: '▲', text: 'T', extrude: '▣' };
 const SHAPE_TILES = [['sphere', '●'], ['box', '■'], ['torus', '◎'], ['knot', '∞'], ['cylinder', '▮'], ['cone', '▲'], ['capsule', '⬮'], ['gem', '◆']];
@@ -36,11 +38,20 @@ export function scenePanel(ctx) {
       el('button', { class: 'eye', title: x.hidden ? 'Show' : 'Hide', onclick: (e) => { e.stopPropagation(); commit(() => { x.hidden = !x.hidden; }); } }, x.hidden ? '◌' : '●'))),
   p.objects.length ? null : hint('Empty scene. Press ＋ Add to start.')));
 
+  if (p.objects.length > 1) out.push(section('Arrange',
+    el('div', { class: 'chips' }, ...ARRANGE.map(([k, label]) => el('button', { class: 'chip2', onclick: () => commit((q) => arrange(q, objs, k)) }, label)))));
+
   if (!o) { out.push(hint('Tap an object in the viewer or in the list to edit it.')); return out; }
   const sep = () => separate(state.project, objs, o.id);
+  // objects this one may sit on: not itself, and nothing that already sits on it
+  const sitsOn = (x, id, d = 0) => d < 8 && x.place === 'on' && (x.on === id || sitsOn(p.objects.find((y) => y.id === x.on) || {}, id, d + 1));
+  const bases = p.objects.filter((x) => x.id !== o.id && !sitsOn(x, o.id));
   out.push(section('Placement',
-    seg(null, [['ground', 'Ground'], ['plinth', 'Plinth'], ['float', 'Float']], () => o.place, (v) => { o.place = v; sep(); }),
-    floorPad(ctx),
+    seg(null, [['ground', 'Ground'], ['plinth', 'Plinth'], ['float', 'Float'], ...(bases.length ? [['on', 'On top']] : [])], () => o.place, (v) => {
+      if (v === 'on' && !bases.some((x) => x.id === o.on)) o.on = bases[0].id;
+      o.place = v; sep(); }),
+    o.place === 'on' ? select('On', bases.map((x) => [x.id, x.name]), () => o.on, (v) => { o.on = v; sep(); }) : null,
+    o.place === 'on' ? null : floorPad(ctx),
     o.place === 'float' ? slider('Height', () => o.height, (v) => { o.height = v; sep(); }, { min: MIN_FLOAT, max: 3, step: 0.01 }) : null,
     o.place === 'plinth' ? slider('Plinth height', () => o.plinth, (v) => { o.plinth = v; sep(); }, { min: 0.05, max: 1.5, step: 0.01 }) : null,
     slider('Size', () => o.size, (v) => { o.size = v; sep(); }, { min: 0.2, max: 4, step: 0.01 }),
@@ -54,11 +65,51 @@ export function scenePanel(ctx) {
   if (o.kind === 'extrude') out.push(section('Extrusion',
     seg('Depth', [[0.05, 'Thin'], [0.2, 'Medium'], [0.5, 'Deep']], () => o.depth, (v) => { o.depth = v; })));
 
+  out.push(...motionSections(ctx, o, sep));
+
   out.push(section('Object',
     textInput('Name', () => o.name, (v) => { o.name = v || o.name; }),
     el('div', { class: 'btns' },
       button('Duplicate', () => ctx.duplicate()),
       button('Delete', () => ctx.remove(), 'danger'))));
+  return out;
+}
+
+// Copies, beat motion and cue keys for one object.
+function motionSections(ctx, o, sep) {
+  const p = state.project, A = o.array, M = o.motion, out = [];
+  out.push(section('Copies',
+    el('div', { class: 'chips' }, ...ARRAYS.map(([k, label]) =>
+      el('button', { class: 'chip2' + (A.kind === k ? ' on' : ''), onclick: () => commit(() => { if (k === 'stack' && A.kind !== 'stack') A.spacing = 0; else if (A.kind === 'stack' && k !== 'stack') A.spacing = 0.3; A.kind = k; if (k !== 'none') A.count = Math.min(A.count, MAX_COPIES[k]); sep(); }) }, label))),
+    A.kind === 'none' ? hint('Repeat this object in a line, ring, grid, scatter or stack. Copies share its surface and motion.') : null,
+    A.kind === 'none' ? null : slider('Count', () => A.count, (v) => { A.count = Math.round(v); sep(); }, { min: 2, max: MAX_COPIES[A.kind], step: 1 }),
+    A.kind === 'none' ? null : slider('Spacing', () => A.spacing, (v) => { A.spacing = v; sep(); }, { min: 0, max: 3, step: 0.01 }),
+    A.kind === 'none' ? null : slider('Twist', () => A.twist, (v) => { A.twist = v; }, { min: -90, max: 90, step: 1, unit: '°' }),
+    A.kind === 'ring' ? seg('Facing', [['around', 'Around'], ['same', 'Same way']], () => A.face, (v) => { A.face = v; }) : null,
+    A.kind === 'scatter' ? el('div', { class: 'btns' }, button('🎲 Shuffle', () => commit(() => { A.seed = (A.seed % 9973) + 1; sep(); }))) : null));
+
+  out.push(section('Motion',
+    slider('Spin', () => M.spin, (v) => { M.spin = v; }, { min: -180, max: 180, step: 1, unit: '°/bar' }),
+    el('div', { class: 'chips' }, ...REACTIONS.map(([k, label]) =>
+      el('button', { class: 'chip2' + (M.mode === k ? ' on' : ''), onclick: () => commit(() => { M.mode = k; }) }, label))),
+    hint(REACTION_HINT[M.mode]),
+    M.mode === 'none' ? null : seg('On', TRIGGERS, () => M.trigger, (v) => { M.trigger = v; }),
+    M.mode === 'none' || M.mode === 'swap' ? null : slider('Amount', () => M.amount, (v) => { M.amount = v; }, { min: 0, max: 1.5, step: 0.01 }),
+    M.mode === 'none' || M.mode === 'swap' || A.kind === 'none' ? null : slider('Ripple', () => M.ripple, (v) => { M.ripple = v; }, { min: 0, max: 0.25, step: 0.005, unit: ' s' }),
+    p.song ? null : hint('Without a song, reactions follow a 120 BPM beat.')));
+
+  const cues = sortedCues(p), c = cues.filter((q) => q.t <= state.t + 1e-3).pop();
+  if (!c) { out.push(section('At cue', hint('Add cues on the Timeline, then set this object’s size, turn, lift and visibility per cue: it moves smoothly from cue to cue.'))); return out; }
+  const cur = () => (c.objs && c.objs[o.id]) || keyState(p, o.id, c.t);
+  const setK = (k) => (v) => { if (Math.abs(state.t - c.t) > 1e-3) ctx.setTime(c.t); c.objs = c.objs || {}; c.objs[o.id] = { ...cur(), [k]: v }; };
+  const keyed = !!(c.objs && c.objs[o.id]);
+  out.push(section(`At cue ${c.name} (${fmtTime(c.t)})${keyed ? ' ◆' : ''}`,
+    slider('Size ×', () => cur().size, setK('size'), { min: 0.2, max: 3, step: 0.01 }),
+    slider('Turn +', () => cur().turn, setK('turn'), { min: -360, max: 360, step: 1, unit: '°' }),
+    slider('Lift', () => cur().lift, setK('lift'), { min: 0, max: 3, step: 0.01 }),
+    toggle('Visible', () => cur().show > 0.5, (v) => setK('show')(v ? 1 : 0)),
+    keyed ? el('div', { class: 'btns' }, button('Clear this cue', () => commit(() => { delete c.objs[o.id]; }))) : null,
+    hint('Changes arrive at this cue the same way the camera does (Glide, Cut or Push). Move the playhead to another cue to set its look.')));
   return out;
 }
 

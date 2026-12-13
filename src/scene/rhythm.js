@@ -35,7 +35,7 @@ function safeList(list) { // drop hits closer than SAFE_GAP to the previous kept
 function lastIndex(list, t) { let lo = 0, hi = list.length - 1, r = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (list[m].t <= t) { r = m; lo = m + 1; } else hi = m - 1; } return r; }
 
 // Time since the last trigger, its strength and how many triggers so far.
-function trig(ctx, src, t, safe) {
+export function trig(ctx, src, t, safe) {
   const { hits, bpm, offset } = ctx;
   if (src === 'beat' || src === 'bar' || !hits || !hits[src] || !hits[src].length) {
     const len = (60 / (bpm || 120)) * (src === 'bar' ? 4 : 1), k = Math.floor((t - offset) / len);

@@ -1,6 +1,7 @@
 // Project data, undo / redo and autosave. The 3D world reads this every frame, so most edits
 // need nothing more than changing the data.
 import { kvSet } from './store.js';
+import { defaultArray, defaultMotion } from '../scene/motion.js';
 
 export const SCHEMA = 'studio-1';
 
@@ -77,6 +78,8 @@ export function newObject(kind, extra = {}) {
   if (kind === 'extrude') { o.depth = 0.2; o.material = { preset: 'original', color: '#ffffff', gloss: 0.5 }; }
   if (kind === 'model') o.material = { preset: 'original', color: '#ffffff', gloss: 0.5 };
   o.material.detail = { kind: 'none', scale: 4, strength: 0.6, ...o.material.detail };
+  o.array = { ...defaultArray(), ...o.array };
+  o.motion = { ...defaultMotion(), ...o.motion };
   return o;
 }
 
@@ -115,6 +118,7 @@ export function upgrade(p) {
   p.grade = { ...defaultGrade(), ...p.grade };
   p.world = { bgImage: null, bgDim: 1, ...p.world };
   p.look.rigColors = p.look.rigColors || null;
+  for (const o of p.objects) { o.array = { ...defaultArray(), ...o.array }; o.motion = { ...defaultMotion(), ...o.motion }; }
   for (const o of p.objects) if (o.material) o.material.detail = { kind: 'none', scale: 4, strength: 0.6, ...o.material.detail };
   return p;
 }

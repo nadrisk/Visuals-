@@ -4,10 +4,12 @@ Music visuals in the browser, for iPhone and Mac. Arrange sculptures, light them
 
 Live: https://nadrisk.github.io/Visuals-/
 
-## What works now (Phases A–D)
+## What works now (Phases A–E)
 
 - **Scene:** ＋ Add shapes, 3D text, PNG/SVG extrusion and models (OBJ+MTL+textures, GLB, STL, or a ZIP). Layer list, hide, rename, duplicate, delete.
 - **Safe placement:** Ground, Plinth or Float. Move objects on the top-down floor pad; they never go below the floor or inside each other (unless you tick Allow overlap). Size slider, turn dial with 15° snap.
+- **Scene tools:** Arrange in one tap (Line up, Circle, Hero, Spread, Center). Put an object On top of another. Copies of any object as a Line, Ring, Grid, Scatter or Stack (count, spacing, twist), drawn as cheap instances.
+- **Motion:** slow Spin (degrees per bar) and beat reactions: Pulse, Hop, Spin step or Swap (objects take turns), on kick, snare, hats, beat or bar, with Ripple across copies. Per cue, each object can change size, turn, lift and visibility; it arrives the same way the camera does (Glide, Cut, Push). Cues with object changes get an orange dot.
 - **Surface:** Matte, Gloss, Lacquer, Ceramic, Rubber, Chrome, Brushed, Iridescent, Pearl, Velvet, Wax, Jelly, Glass, Neon (or the model's original textures). Detail relief: Grain, Ribbed, Hammered, Tiles, Flow, Speckle with scale and strength.
 - **Color:** palettes (built-in or pulled from any image) color objects, background, floor and light rig in one tap. Background Gradient / Radial / Solid / Image; floor None / Gloss / Matte / Mirror / Cyc. Grade looks (Clean, Soft film, Crisp, Faded, Warm, Cold, Punchy) plus exposure, contrast, saturation, warmth, vignette and grain.
 - **Light:** moods (Studio Rim, Candy, Dusk, Void, Monochrome, Club), key light direction and height, brightness, rim, softness.
@@ -22,7 +24,7 @@ Keys: Space play · M add cue · L add light hit · J / K previous / next cue ·
 
 ## Coming next
 
-E scene tools · F finish.
+F finish: thumbnails, export polish, Hyperreal accumulation, device checklist.
 
 ## Develop
 

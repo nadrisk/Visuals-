@@ -39,7 +39,12 @@ const ctx = {
   },
   remove() {
     const o = selected(); if (!o) return;
-    commit((p) => { p.objects = p.objects.filter((x) => x.id !== o.id); });
+    commit((p) => {
+      p.objects = p.objects.filter((x) => x.id !== o.id);
+      for (const x of p.objects) if (x.place === 'on' && x.on === o.id) x.place = 'ground'; // whatever sat on it lands on the floor
+      for (const c of p.cues) if (c.objs) delete c.objs[o.id];
+      separate(p, world.objects);
+    });
     ctx.select(null);
   },
   async loadSong(file) {
@@ -87,7 +92,7 @@ const ctx = {
   duplicateCue() {
     const c = selectedCue(); if (!c) return;
     const p = state.project, bar = p.song ? (240 / p.song.bpm) : 2;
-    const d = { ...c, id: uid(), name: c.name + ' copy', t: Math.min(duration(p), snapTime(p, c.t + bar)) };
+    const d = { ...JSON.parse(JSON.stringify(c)), id: uid(), name: c.name + ' copy', t: Math.min(duration(p), snapTime(p, c.t + bar)) };
     commit((q) => { q.cues.push(d); }); setTime(d.t); ctx.selectCue(d.id);
   },
   deleteCue() {
@@ -336,7 +341,7 @@ world.stage.engine.runRenderLoop(() => {
     // the Light tab edits the rhythm of the cue under the playhead: follow it
     const active = sortedCues(state.project).filter((c) => c.t <= state.t + 1e-3).pop();
     const id = active ? active.id : '';
-    if (id !== activeCue) { activeCue = id; if (state.tab === 'light' && !panelEl.contains(document.activeElement)) refreshPanel(); }
+    if (id !== activeCue) { activeCue = id; if ((state.tab === 'light' || state.tab === 'scene') && !panelEl.contains(document.activeElement)) refreshPanel(); }
   }
 });
 
