@@ -124,3 +124,38 @@ export function fileButton(label, accept, multiple, onfiles, cls = '') {
   inp.addEventListener('change', () => { if (inp.files.length) onfiles([...inp.files]); inp.value = ''; });
   return el('label', { class: 'btn ' + cls }, label, inp);
 }
+
+// ---- streamlining: folding sections, "More" toggles and chip choices ----
+// Open / closed state is remembered per key (on this device).
+let folds = {};
+try { folds = JSON.parse(localStorage.getItem('nv-folds') || '{}'); } catch { folds = {}; }
+const saveFolds = () => { try { localStorage.setItem('nv-folds', JSON.stringify(folds)); } catch { /* private mode */ } };
+const isOpen = (key, def) => (key in folds ? folds[key] : def);
+
+// A section whose body folds away. note = short text shown after the title (e.g. the current choice).
+export function fold(key, title, def, note, ...kids) {
+  const open = isOpen(key, def);
+  const body = el('div', { class: 'fold-body' }, ...kids);
+  const head = el('h4', { class: 'fold-head' }, el('i', {}, '▸'), title, note ? el('small', {}, note) : null);
+  const sec = el('section', { class: 'sec fold' + (open ? ' open' : '') }, head, body);
+  head.addEventListener('click', () => { const o = !sec.classList.contains('open'); sec.classList.toggle('open', o); folds[key] = o; saveFolds(); });
+  return sec;
+}
+
+// Advanced settings inside a section, hidden behind "More".
+export function more(key, ...kids) {
+  const items = kids.flat().filter(Boolean); if (!items.length) return null;
+  const open = isOpen('more:' + key, false);
+  const body = el('div', { class: 'more-body' }, ...items);
+  const btn = el('button', { class: 'more-btn' }, open ? 'Less ▴' : 'More ▾');
+  const wrap = el('div', { class: 'more' + (open ? ' open' : '') }, btn, body);
+  btn.addEventListener('click', () => { const o = !wrap.classList.contains('open'); wrap.classList.toggle('open', o); btn.textContent = o ? 'Less ▴' : 'More ▾'; folds['more:' + key] = o; saveFolds(); });
+  return wrap;
+}
+
+// One choice out of many, as wrapping chips (for lists too long for a segmented control).
+export function choice(label, options, get, set) {
+  const wrap = el('div', { class: 'chips' }, ...options.map(([val, text]) =>
+    el('button', { class: 'chip2' + (get() === val ? ' on' : ''), onclick: () => commit(() => set(val)) }, text)));
+  return label ? el('div', { class: 'crow' }, el('label', {}, label), wrap) : wrap;
+}

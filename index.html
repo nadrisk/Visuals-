@@ -34,6 +34,7 @@
       <button id="btn-start" title="Go to start">⏮</button>
       <button id="btn-play" title="Play (Space)">▶</button>
       <span id="time-label">0:00.0</span>
+      <button id="btn-song" title="Song, tempo and length">♪ Song</button>
       <span class="grow"></span>
       <button id="btn-prevcue" title="Previous cue (J)">◂◆</button>
       <button id="btn-addcue" class="addcue" title="Add cue at playhead (M)">◆+</button>
@@ -42,12 +43,10 @@
     <div id="timeline-wrap"><canvas id="timeline"></canvas></div>
     <div id="side">
       <nav id="tabs">
-        <button data-tab="scene" class="active"><i>◆</i>Scene</button>
-        <button data-tab="surface"><i>◐</i>Surface</button>
+        <button data-tab="objects" class="active"><i>◆</i>Objects</button>
+        <button data-tab="look"><i>◧</i>Look</button>
         <button data-tab="light"><i>✦</i>Light</button>
         <button data-tab="camera"><i>◉</i>Camera</button>
-        <button data-tab="lfo"><i>∿</i>LFO</button>
-        <button data-tab="timeline"><i>♪</i>Timeline</button>
         <button data-tab="export"><i>⇪</i>Export</button>
       </nav>
       <section id="panel"></section>

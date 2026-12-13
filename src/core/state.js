@@ -9,7 +9,7 @@ export const SCHEMA = 'studio-1';
 
 const defaultRig = () => ({ haze: 0.12, glow: 0.4, flashSafe: true, sens: { kick: 0.5, snare: 0.5, hats: 0.5 }, base: { mode: 'hold', trigger: 'kick', level: 1 } });
 
-export const state = { project: null, projectId: null, sel: null, cue: null, ev: null, tab: 'scene', t: 0 };
+export const state = { project: null, projectId: null, sel: null, cue: null, ev: null, tab: 'objects', t: 0 };
 
 let listeners = [];
 let undoStack = [], redoStack = [], pending = null, saveTimer = null;

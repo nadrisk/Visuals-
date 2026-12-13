@@ -8,7 +8,7 @@ import { MOODS } from './scene/lights.js';
 import { newCue, sortedCues, snapTime, cameraState, autoCues, LENSES, ELEV_MIN, ELEV_MAX } from './scene/camera.js';
 import { World, ASPECTS } from './scene/world.js';
 import { separate } from './scene/objects.js';
-import { PANELS, fmtTime, fmtDur } from './ui/panels.js';
+import { PANELS, songSheet, fmtTime, fmtDur } from './ui/panels.js';
 import { mountTimeline } from './ui/timeline.js';
 import { el, button } from './ui/dom.js';
 import { estimate, renderVideo, renderStill } from './export/exporter.js';
@@ -21,17 +21,20 @@ const ticks = new Set();
 
 const ctx = {
   world, ui: { freeTurn: false },
-  select(id) { state.sel = id; world.objects.setHighlight(id); refreshPanel(); },
+  select(id) {
+    state.sel = id; world.objects.setHighlight(id);
+    if (id && state.tab !== 'objects') { state.tab = 'objects'; showTab(); } else refreshPanel();
+  },
   setTime: (t) => setTime(t),
   showTab: (tab) => { state.tab = tab; showTab(); },
   onTick: (fn) => ticks.add(fn),
-  openOverlay, closeOverlay, toast,
+  openOverlay, closeOverlay, toast, openSong,
   async add(o) {
     commit((p) => { p.objects.push(o); });
     state.sel = o.id;
     await world.sync(state.project);
     quiet((p) => separate(p, world.objects, o.id)); // real size is known once built
-    world.objects.setHighlight(o.id); state.tab = 'scene'; showTab(); reportErrors();
+    world.objects.setHighlight(o.id); state.tab = 'objects'; showTab(); reportErrors();
   },
   duplicate() {
     const o = selected(); if (!o) return;
@@ -64,7 +67,7 @@ const ctx = {
   // ---- cues ----
   selectCue(id) {
     state.cue = id;
-    if (id && state.tab !== 'timeline' && state.tab !== 'camera') { state.tab = 'timeline'; showTab(); } else refreshPanel();
+    if (id && state.tab !== 'camera') { state.tab = 'camera'; showTab(); } else refreshPanel();
   },
   addCue() {
     const p = state.project, t = Math.min(duration(p), snapTime(p, state.t));
@@ -230,7 +233,7 @@ document.addEventListener('keydown', (e) => {
   else if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); ctx.duplicate(); }
   else if (e.key === 'Delete' || e.key === 'Backspace') {
-    if (state.tab === 'timeline' && state.cue) { e.preventDefault(); ctx.deleteCue(); }
+    if (state.tab === 'camera' && state.cue) { e.preventDefault(); ctx.deleteCue(); }
     else if (state.tab === 'light' && state.ev) { e.preventDefault(); ctx.deleteEvent(); }
     else if (state.sel) { e.preventDefault(); ctx.remove(); }
   }
@@ -333,8 +336,12 @@ $('#btn-menu').addEventListener('click', showProjects);
 $('#proj-name').addEventListener('click', showProjects);
 
 // ---------- overlays ----------
-function openOverlay(node, sheet = false) { overlay.replaceChildren(node); overlay.classList.toggle('sheet-mode', sheet); overlay.hidden = false; }
-function closeOverlay() { overlay.hidden = true; overlay.replaceChildren(); }
+function openOverlay(node, sheet = false) { songOpen = false; overlay.replaceChildren(node); overlay.classList.toggle('sheet-mode', sheet); overlay.hidden = false; }
+function closeOverlay() { overlay.hidden = true; overlay.replaceChildren(); songOpen = false; }
+// The Song sheet stays open while you edit it, so it redraws after each change.
+let songOpen = false;
+function openSong() { openOverlay(el('div', { class: 'sheet' }, ...songSheet(ctx).filter(Boolean)), true); songOpen = true; }
+$('#btn-song').addEventListener('click', openSong);
 overlay.addEventListener('click', (e) => { if (e.target === overlay && !exporting) closeOverlay(); });
 let toastTimer;
 function toast(msg) {
@@ -419,7 +426,7 @@ world.stage.engine.runRenderLoop(() => {
     // the Light tab edits the rhythm of the cue under the playhead: follow it
     const active = sortedCues(state.project).filter((c) => c.t <= state.t + 1e-3).pop();
     const id = active ? active.id : '';
-    if (id !== activeCue) { activeCue = id; if (['light', 'scene', 'camera'].includes(state.tab) && !panelEl.contains(document.activeElement)) refreshPanel(); }
+    if (id !== activeCue) { activeCue = id; if (['light', 'objects', 'camera'].includes(state.tab) && !panelEl.contains(document.activeElement)) refreshPanel(); }
   }
 });
 
@@ -442,6 +449,7 @@ onChange(async (kind) => {
   if (state.ev && !selectedEvent()) state.ev = null;
   $('#proj-name').textContent = state.project.name;
   layout(); refreshPanel(); reportErrors();
+  if (songOpen && !overlay.contains(document.activeElement)) openSong();
 });
 
 // ---------- boot ----------
