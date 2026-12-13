@@ -33,8 +33,9 @@ export class World {
     this.objects.evaluate(project);
     const b = this.objects.bounds(project), mood = MOODS[project.look.mood] || MOODS.studio, s = project.song;
     this.rig.build(project.rig.preset, b.C, b.R);
-    const L = evalLight(project, t, { hits: audio.hits, bpm: s ? s.bpm : 120, offset: s ? s.offset : 0 }, this.rig.fixtures.length, mood.rig);
+    const L = evalLight(project, t, { hits: audio.hits, bpm: s ? s.bpm : 120, offset: s ? s.offset : 0 }, this.rig.fixtures.length, project.look.rigColors || mood.rig);
     this.lights.update(project.look, b, L.dim);
+    this.stage.applyGrade(project.grade, mood);
     this.camera(project, b, t, aspect);
     this.rig.update(L, b, project.rig.haze, this.stage.camera, project.world.bgBottom);
     this.light = L;

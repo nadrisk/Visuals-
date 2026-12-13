@@ -4,11 +4,12 @@ Music visuals in the browser, for iPhone and Mac. Arrange sculptures, light them
 
 Live: https://nadrisk.github.io/Visuals-/
 
-## What works now (Phases A + B + C)
+## What works now (Phases A–D)
 
 - **Scene:** ＋ Add shapes, 3D text, PNG/SVG extrusion and models (OBJ+MTL+textures, GLB, STL, or a ZIP). Layer list, hide, rename, duplicate, delete.
 - **Safe placement:** Ground, Plinth or Float. Move objects on the top-down floor pad; they never go below the floor or inside each other (unless you tick Allow overlap). Size slider, turn dial with 15° snap.
-- **Surface:** Matte, Gloss, Ceramic, Chrome, Iridescent, Velvet, Wax, Glass (or the model's original textures). Background gradient / solid, floor None / Gloss / Matte / Mirror / Cyc.
+- **Surface:** Matte, Gloss, Lacquer, Ceramic, Rubber, Chrome, Brushed, Iridescent, Pearl, Velvet, Wax, Jelly, Glass, Neon (or the model's original textures). Detail relief: Grain, Ribbed, Hammered, Tiles, Flow, Speckle with scale and strength.
+- **Color:** palettes (built-in or pulled from any image) color objects, background, floor and light rig in one tap. Background Gradient / Radial / Solid / Image; floor None / Gloss / Matte / Mirror / Cyc. Grade looks (Clean, Soft film, Crisp, Faded, Warm, Cold, Punchy) plus exposure, contrast, saturation, warmth, vignette and grain.
 - **Light:** moods (Studio Rim, Candy, Dusk, Void, Monochrome, Club), key light direction and height, brightness, rim, softness.
 - **Light rig:** Halo, Backline, Overhead or Halo + Backline fixtures with beams in the haze. Haze, Snap ↔ Glow and Flash-safe (never more than 3 flashes a second).
 - **Rhythm:** each cue picks how the rig plays: Hold, Pulse, Strobe, Chase, Color step, Sweep, Blackout hit, Build or Off, on the kick, snare, hats, beat or bar. Kick / snare / hat hits are found in the song (adjustable sensitivity) and shown as ticks on the timeline.
@@ -21,7 +22,7 @@ Keys: Space play · M add cue · L add light hit · J / K previous / next cue ·
 
 ## Coming next
 
-D surfaces and color · E scene tools · F finish.
+E scene tools · F finish.
 
 ## Develop
 

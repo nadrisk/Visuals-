@@ -63,6 +63,8 @@ export function selected() {
 // ---- defaults ----
 const SHAPE_NAMES = { sphere: 'Sphere', box: 'Cube', torus: 'Torus', knot: 'Knot', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', gem: 'Gem' };
 
+export const defaultGrade = () => ({ look: 'none', exposure: 0, contrast: 1, saturation: 0, warmth: 0, vignette: 0.15, grain: 0 });
+
 export function newObject(kind, extra = {}) {
   const o = {
     id: uid(), kind, name: 'Object', hidden: false,
@@ -74,6 +76,7 @@ export function newObject(kind, extra = {}) {
   if (kind === 'text') { o.name = 'Text'; o.text = o.text || 'TEXT'; o.font = o.font || 'anton'; o.depth = 0.25; o.spacing = 0.04; }
   if (kind === 'extrude') { o.depth = 0.2; o.material = { preset: 'original', color: '#ffffff', gloss: 0.5 }; }
   if (kind === 'model') o.material = { preset: 'original', color: '#ffffff', gloss: 0.5 };
+  o.material.detail = { kind: 'none', scale: 4, strength: 0.6, ...o.material.detail };
   return o;
 }
 
@@ -90,7 +93,8 @@ export function newProject() {
     rig: defaultRig(),
     lightEvents: [],
     look: { mood: 'studio', keyAngle: -40, keyHeight: 45, brightness: 1, rim: 1, softness: 0.5 },
-    world: { bg: 'gradient', bgTop: '#3b3946', bgBottom: '#0e0d12', floor: 'gloss', floorColor: '#1b1a21', plinthColor: '#dcd8e2' },
+    world: { bg: 'gradient', bgTop: '#3b3946', bgBottom: '#0e0d12', floor: 'gloss', floorColor: '#1b1a21', plinthColor: '#dcd8e2', bgImage: null, bgDim: 1 },
+    grade: defaultGrade(),
     export: { mode: 'fast', res: 1080, fps: 30, audio: true },
     objects: [
       newObject('shape', { shape: 'knot', place: 'plinth', size: 1.1, material: { preset: 'iridescent', color: '#d8d4ec', gloss: 0.85 } }),
@@ -108,6 +112,10 @@ export function upgrade(p) {
   p.cam = { snap: 'bar', loop: false, drift: 1.5, ...p.cam };
   p.rig = { ...defaultRig(), ...p.rig };
   p.lightEvents = p.lightEvents || [];
+  p.grade = { ...defaultGrade(), ...p.grade };
+  p.world = { bgImage: null, bgDim: 1, ...p.world };
+  p.look.rigColors = p.look.rigColors || null;
+  for (const o of p.objects) if (o.material) o.material.detail = { kind: 'none', scale: 4, strength: 0.6, ...o.material.detail };
   return p;
 }
 export const selectedEvent = () => state.project && state.project.lightEvents.find((e) => e.id === state.ev);

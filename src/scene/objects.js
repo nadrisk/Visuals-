@@ -4,7 +4,7 @@
 // height that can never reach the floor. Objects only turn around the vertical axis, so these
 // rules are exact.
 import {
-  MeshBuilder, TransformNode, PBRMaterial, Color3, Vector3, Texture, FilesInputStore, ImportMeshAsync,
+  MeshBuilder, TransformNode, PBRMaterial, Color3, Vector3, Texture, FilesInputStore, ImportMeshAsync, VertexBuffer,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/OBJ/index.js';
 import '@babylonjs/loaders/glTF/index.js';
@@ -16,6 +16,20 @@ import { assetGet } from '../core/store.js';
 const D2R = Math.PI / 180;
 const MODEL_EXT = /\.(glb|gltf|obj|stl)$/i;
 export const MIN_FLOAT = 0.08; // smallest gap between a floating object and the floor
+// Text letters and some models come without texture coordinates; detail maps need them.
+// Box projection: each vertex uses the plane its normal faces most.
+function ensureUVs(mesh, s) {
+  if (mesh.isVerticesDataPresent(VertexBuffer.UVKind)) return;
+  const pos = mesh.getVerticesData(VertexBuffer.PositionKind), nor = mesh.getVerticesData(VertexBuffer.NormalKind);
+  if (!pos || !nor) return;
+  const uv = new Float32Array((pos.length / 3) * 2);
+  for (let i = 0, j = 0; i < pos.length; i += 3, j += 2) {
+    const ax = Math.abs(nor[i]), ay = Math.abs(nor[i + 1]), az = Math.abs(nor[i + 2]);
+    const [a, b] = ax >= ay && ax >= az ? [pos[i + 2], pos[i + 1]] : ay >= az ? [pos[i], pos[i + 2]] : [pos[i], pos[i + 1]];
+    uv[j] = a * s; uv[j + 1] = b * s;
+  }
+  mesh.setVerticesData(VertexBuffer.UVKind, uv, false);
+}
 export const SHAPES = ['sphere', 'box', 'torus', 'knot', 'cylinder', 'cone', 'capsule', 'gem'];
 
 // OBJ / STL bring "standard" materials; convert so they respond to light like everything else.
@@ -133,6 +147,7 @@ export class Objects {
     n.root.computeWorldMatrix(true);
     ({ min, max } = n.root.getHierarchyBoundingVectors(true));
     n.hx = (max.x - min.x) / 2; n.hy = (max.y - min.y) / 2; n.hz = (max.z - min.z) / 2;
+    for (const m of meshes) ensureUVs(m, s);
     n.meshes = meshes; n.matPreset = null; n.ready = true;
   }
 

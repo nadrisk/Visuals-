@@ -99,7 +99,5 @@ export class Lights {
     this.fill.diffuse = Color3.FromHexString(mood.fill[0]); this.fill.intensity = mood.fill[1] * bright * dim;
     scene.environmentIntensity = mood.envStrength * (0.5 + 0.5 * bright) * (0.15 + 0.85 * dim);
     st.rotateEnv(-look.keyAngle * D2R);
-    ip.exposure = mood.exposure;
-    ip.colorCurves.globalSaturation = mood.mono ? -100 : 0;
   }
 }

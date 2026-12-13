@@ -8,7 +8,9 @@ import { sortedCues, snapTime, TRANSITIONS, HEIGHTS } from '../scene/camera.js';
 import { audio, detectTempo } from '../core/audio.js';
 import { assetSet } from '../core/store.js';
 import { separate, MIN_FLOAT } from '../scene/objects.js';
-import { SURFACES } from '../scene/materials.js';
+import { SURFACES, GLOWS, DETAILS } from '../scene/materials.js';
+import { PALETTES, paletteFromImage, applyPalette, swatchCSS } from '../scene/palette.js';
+import { GRADES } from '../scene/stage.js';
 import { MOODS } from '../scene/lights.js';
 import { FONTS } from '../scene/extrude.js';
 import { RESOLUTIONS, FPS, exportRange } from '../export/exporter.js';
@@ -102,22 +104,57 @@ async function storeAsset(files) {
 
 // ---------- Surface ----------
 export function surfacePanel() {
-  const p = state.project, o = selected(), w = p.world, out = [];
+  const p = state.project, o = selected(), w = p.world, G = p.grade, out = [];
   if (o) {
+    const M = o.material, D = M.detail;
     const opts = Object.entries(SURFACES).filter(([k, s]) => !s.models || o.kind === 'model' || o.kind === 'extrude');
+    const orig = M.preset === 'original';
     out.push(section(`Surface · ${o.name}`,
-      tiles(opts, () => o.material.preset, (v) => { o.material.preset = v; }),
-      o.material.preset === 'original' ? null : color('Color', () => o.material.color, (v) => { o.material.color = v; }),
-      o.material.preset === 'original' ? null : slider('Gloss', () => o.material.gloss, (v) => { o.material.gloss = v; }, { min: 0, max: 1, step: 0.01 })));
+      tiles(opts, () => M.preset, (v) => { M.preset = v; }),
+      orig ? null : color('Color', () => M.color, (v) => { M.color = v; }),
+      orig ? null : slider(GLOWS.has(M.preset) ? 'Glow' : 'Gloss', () => M.gloss, (v) => { M.gloss = v; }, { min: 0, max: 1, step: 0.01 })));
+    if (!orig) out.push(section('Detail',
+      el('div', { class: 'chips' }, ...DETAILS.map(([k, label]) =>
+        el('button', { class: 'chip2' + (D.kind === k ? ' on' : ''), onclick: () => commit(() => { D.kind = k; }) }, label))),
+      D.kind === 'none' ? hint('Adds fine relief to the surface: grain, ribs, dents, tiles…') : null,
+      D.kind === 'none' ? null : slider('Scale', () => D.scale, (v) => { D.scale = v; }, { min: 0.5, max: 16, step: 0.1 }),
+      D.kind === 'none' ? null : slider('Strength', () => D.strength, (v) => { D.strength = v; }, { min: 0, max: 1.5, step: 0.01 })));
   } else out.push(hint('Select an object to change its surface.'));
+
+  out.push(section('Palette',
+    tiles(Object.entries(PALETTES).map(([k, v]) => [k, { label: v.label, swatch: swatchCSS(v.colors) }]),
+      () => (p.look.palette ? Object.keys(PALETTES).find((k) => PALETTES[k].colors.join() === p.look.palette.join()) : null),
+      (k) => applyPalette(p, PALETTES[k].colors)),
+    fileButton('🖼 Palette from image…', 'image/*', false, async ([f]) => {
+      try { const cols = await paletteFromImage(f); commit(() => applyPalette(p, cols)); } catch (e) { alert('Could not read that image: ' + e.message); }
+    }, 'big'),
+    p.look.palette ? el('div', { class: 'palrow' }, ...p.look.palette.map((c) => el('i', { style: { background: c }, title: c }))) : null,
+    hint('Colors the objects, background, floor and light rig in one go. Undo if you don’t like it; picking a mood resets the rig colors.')));
+
   out.push(section('Background',
-    seg(null, [['gradient', 'Gradient'], ['solid', 'Solid']], () => w.bg, (v) => { w.bg = v; }),
-    w.bg === 'gradient' ? color('Top', () => w.bgTop, (v) => { w.bgTop = v; }) : null,
-    color(w.bg === 'gradient' ? 'Bottom' : 'Color', () => w.bgBottom, (v) => { w.bgBottom = v; })));
+    seg(null, [['gradient', 'Gradient'], ['radial', 'Radial'], ['solid', 'Solid'], ['image', 'Image']], () => w.bg, (v) => { w.bg = v; }),
+    w.bg === 'gradient' || w.bg === 'radial' ? color(w.bg === 'radial' ? 'Center' : 'Top', () => w.bgTop, (v) => { w.bgTop = v; }) : null,
+    w.bg === 'image' ? null : color(w.bg === 'solid' ? 'Color' : w.bg === 'radial' ? 'Edge' : 'Bottom', () => w.bgBottom, (v) => { w.bgBottom = v; }),
+    w.bg === 'image' ? fileButton(w.bgImage ? 'Replace image…' : 'Choose image…', 'image/*', false, async (files) => {
+      const id = await storeAsset(files); commit(() => { w.bgImage = id; });
+    }, 'big') : null,
+    w.bg === 'image' && w.bgImage ? slider('Brightness', () => w.bgDim, (v) => { w.bgDim = v; }, { min: 0, max: 1.5, step: 0.01 }) : null,
+    w.bg === 'image' ? hint('The image fills the frame behind everything (cropped to fit). The floor still fades into it.') : null));
   out.push(section('Floor',
     seg(null, [['none', 'None'], ['gloss', 'Gloss'], ['matte', 'Matte'], ['mirror', 'Mirror'], ['cyc', 'Cyc']], () => w.floor, (v) => { w.floor = v; }),
     w.floor === 'none' ? null : color('Floor color', () => w.floorColor, (v) => { w.floorColor = v; }),
     p.objects.some((x) => x.place === 'plinth') ? color('Plinth color', () => w.plinthColor, (v) => { w.plinthColor = v; }) : null));
+
+  const setG = (k) => (v) => { G[k] = v; G.look = 'custom'; };
+  out.push(section('Grade',
+    el('div', { class: 'chips' }, ...Object.entries(GRADES).map(([k, g]) =>
+      el('button', { class: 'chip2' + (G.look === k ? ' on' : ''), onclick: () => commit(() => { Object.assign(G, g.v, { look: k }); }) }, g.label))),
+    slider('Exposure', () => G.exposure, setG('exposure'), { min: -1, max: 1, step: 0.01 }),
+    slider('Contrast', () => G.contrast, setG('contrast'), { min: 0.6, max: 1.6, step: 0.01 }),
+    slider('Saturation', () => G.saturation, setG('saturation'), { min: -100, max: 60, step: 1 }),
+    slider('Warmth', () => G.warmth, setG('warmth'), { min: -1, max: 1, step: 0.01 }),
+    slider('Vignette', () => G.vignette, setG('vignette'), { min: 0, max: 1, step: 0.01 }),
+    slider('Grain', () => G.grain, setG('grain'), { min: 0, max: 1, step: 0.01 })));
   return out;
 }
 
@@ -126,7 +163,7 @@ export function lightPanel(ctx) {
   const p = state.project, L = p.look, rig = p.rig;
   const out = [
     section('Mood',
-      tiles(Object.entries(MOODS), () => L.mood, (v) => { L.mood = v; Object.assign(p.world, MOODS[v].world); }),
+      tiles(Object.entries(MOODS), () => L.mood, (v) => { L.mood = v; L.rigColors = null; Object.assign(p.world, MOODS[v].world); }),
       hint('Picking a mood also sets matching background, floor and rig colors.')),
     section('Key light',
       dial('Direction', () => L.keyAngle, (v) => { L.keyAngle = v; }, { snap: () => false }),

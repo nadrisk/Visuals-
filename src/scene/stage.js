@@ -4,6 +4,7 @@ import {
   EquiRectangularCubeTexture, MirrorTexture, Plane, DefaultRenderingPipeline, SSAO2RenderingPipeline,
   ImageProcessingConfiguration, FreeCamera, ColorCurves,
 } from '@babylonjs/core';
+import { assetGet } from '../core/store.js';
 
 const hex = (h) => Color3.FromHexString(h || '#000000');
 
@@ -11,6 +12,17 @@ const hex = (h) => Color3.FromHexString(h || '#000000');
 export const MODES = {
   fast: { shadow: 1024, mirror: 512, ssao: false, ss: 1 },
   hyper: { shadow: 2048, mirror: 1024, ssao: true, ss: 2 },
+};
+
+// Grade looks: starting points for the Grade sliders.
+export const GRADES = {
+  none: { label: 'Clean', v: { exposure: 0, contrast: 1, saturation: 0, warmth: 0, vignette: 0.15, grain: 0 } },
+  soft: { label: 'Soft film', v: { exposure: 0.1, contrast: 0.9, saturation: -12, warmth: 0.12, vignette: 0.3, grain: 0.15 } },
+  crisp: { label: 'Crisp', v: { exposure: 0, contrast: 1.25, saturation: 12, warmth: 0, vignette: 0.2, grain: 0 } },
+  faded: { label: 'Faded', v: { exposure: 0.15, contrast: 0.8, saturation: -35, warmth: 0.05, vignette: 0.1, grain: 0.25 } },
+  warm: { label: 'Warm', v: { exposure: 0.05, contrast: 1.05, saturation: 8, warmth: 0.45, vignette: 0.25, grain: 0.05 } },
+  cold: { label: 'Cold', v: { exposure: 0, contrast: 1.1, saturation: -5, warmth: -0.45, vignette: 0.25, grain: 0.05 } },
+  punch: { label: 'Punchy', v: { exposure: 0, contrast: 1.35, saturation: 30, warmth: 0, vignette: 0.35, grain: 0.08 } },
 };
 
 export class Stage {
@@ -38,7 +50,7 @@ export class Stage {
     pp.samples = 4; pp.fxaaEnabled = true;
     pp.bloomEnabled = true; pp.bloomThreshold = 0.8; pp.bloomWeight = 0.35; pp.bloomKernel = 64; pp.bloomScale = 0.5;
 
-    this.bgTex = new DynamicTexture('bgTex', { width: 4, height: 256 }, scene, false);
+    this.bgTex = new DynamicTexture('bgTex', { width: 256, height: 256 }, scene, false);
     this.bgLayer = new Layer('bg', null, scene, true); this.bgLayer.texture = this.bgTex;
 
     this.mode = 'fast'; this.cfg = MODES.fast;
@@ -84,12 +96,52 @@ export class Stage {
 
   syncWorld(w) {
     const sig = [w.bg, w.bgTop, w.bgBottom, w.floor, w.floorColor, this.cfg.mirror].join('|');
-    if (sig === this.worldSig) return; this.worldSig = sig;
-    const ctx = this.bgTex.getContext(), g = ctx.createLinearGradient(0, 0, 0, 256);
-    g.addColorStop(0, w.bg === 'solid' ? w.bgBottom : w.bgTop); g.addColorStop(1, w.bgBottom);
-    ctx.fillStyle = g; ctx.fillRect(0, 0, 4, 256); this.bgTex.update();
-    const b = hex(w.bgBottom); this.scene.clearColor = new Color4(b.r, b.g, b.b, 1);
-    this.buildFloor(w);
+    if (sig !== this.worldSig) {
+      this.worldSig = sig;
+      const ctx = this.bgTex.getContext(), N = 256;
+      const g = w.bg === 'radial' ? ctx.createRadialGradient(N / 2, N * 0.42, 0, N / 2, N * 0.42, N * 0.75) : ctx.createLinearGradient(0, 0, 0, N);
+      g.addColorStop(0, w.bg === 'solid' ? w.bgBottom : w.bgTop); g.addColorStop(1, w.bgBottom);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, N, N); this.bgTex.update();
+      const b = hex(w.bgBottom); this.scene.clearColor = new Color4(b.r, b.g, b.b, 1);
+      this.buildFloor(w);
+    }
+    this.syncBgImage(w);
+  }
+
+  // Background image: loaded once from the project's files, cropped to fill the frame.
+  syncBgImage(w) {
+    const want = w.bg === 'image' && w.bgImage ? w.bgImage : null;
+    if (want !== this.bgImageId) {
+      this.bgImageId = want;
+      if (this.bgImage) { this.bgImage.dispose(); this.bgImage = null; }
+      if (want) assetGet(want).then((a) => {
+        if (!a || this.bgImageId !== want) return;
+        const url = URL.createObjectURL(a.files[0].blob);
+        const t = new Texture(url, this.scene, true, true, Texture.TRILINEAR_SAMPLINGMODE, () => { URL.revokeObjectURL(url); this.bgImage = t; });
+        t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
+      });
+    }
+    const L = this.bgLayer, img = want && this.bgImage;
+    L.texture = img || this.bgTex;
+    if (img) {
+      const s = img.getSize(), ia = s.width / s.height, va = this.engine.getAspectRatio(this.camera);
+      if (va > ia) { L.scale.set(1, ia / va); L.offset.set(0, (1 - ia / va) / 2); } else { L.scale.set(va / ia, 1); L.offset.set((1 - va / ia) / 2, 0); }
+      const d = w.bgDim ?? 1; L.color.set(d, d, d, 1);
+    } else { L.scale.set(1, 1); L.offset.set(0, 0); L.color.set(1, 1, 1, 1); }
+  }
+
+  // Final color grade on top of the mood: exposure, contrast, saturation, warmth, vignette, grain.
+  applyGrade(gr, mood) {
+    const ip = this.scene.imageProcessingConfiguration, cc = ip.colorCurves, pp = this.pipeline;
+    ip.exposure = mood.exposure * Math.pow(2, gr.exposure);
+    ip.contrast = gr.contrast;
+    cc.globalSaturation = mood.mono ? -100 : gr.saturation;
+    cc.globalHue = gr.warmth >= 0 ? 30 : 210; cc.globalDensity = Math.abs(gr.warmth) * 60;
+    ip.vignetteEnabled = gr.vignette > 0.001;
+    ip.vignetteWeight = gr.vignette * 4; ip.vignetteStretch = 0.5; ip.vignetteColor = new Color4(0, 0, 0, 0);
+    ip.vignetteBlendMode = ImageProcessingConfiguration.VIGNETTEMODE_MULTIPLY;
+    pp.grainEnabled = gr.grain > 0.001;
+    if (pp.grainEnabled) { pp.grain.intensity = gr.grain * 25; pp.grain.animated = true; }
   }
 
   buildFloor(w) {
