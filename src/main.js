@@ -1,6 +1,7 @@
 import './style.css';
-import { state, setProject, newProject, onChange, undo, redo, commit, live, settle, quiet, selected, selectedCue, selectedEvent, uid, duration, upgrade, SCHEMA } from './core/state.js';
-import { kvGet, kvSet, assetGet, assetSet, assetClear } from './core/store.js';
+import { state, setProject, newProject, onChange, undo, redo, commit, live, settle, quiet, selected, selectedCue, selectedEvent, uid, duration, upgrade, SCHEMA, onSave, flushSave } from './core/state.js';
+import { kvGet, kvSet, assetGet, assetSet } from './core/store.js';
+import * as projects from './core/projects.js';
 import { audio, loadSong, clearSong, detectTempo, play, stop, playhead, findHits, FR } from './core/audio.js';
 import { newLightEvent } from './scene/rhythm.js';
 import { MOODS } from './scene/lights.js';
@@ -188,6 +189,7 @@ $('#btn-nextcue').addEventListener('click', () => ctx.stepCue(1));
 
 // ---------- viewer: tap to select, drag to look around (preview only) ----------
 const orbitBtn = $('#btn-orbit');
+$('#btn-peek').addEventListener('click', () => ctx.peek());
 orbitBtn.addEventListener('click', () => { quiet((p) => { p.view.orbit = !p.view.orbit; }); orbitBtn.classList.toggle('on', state.project.view.orbit); });
 let down = null;
 canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, moved: false }; canvas.setPointerCapture(e.pointerId); });
@@ -237,22 +239,94 @@ document.addEventListener('keydown', (e) => {
 $('#btn-undo').addEventListener('click', undo);
 $('#btn-redo').addEventListener('click', redo);
 
-// ---------- project menu ----------
-$('#btn-menu').addEventListener('click', () => openOverlay(el('div', { class: 'box' },
-  el('h3', {}, 'Project'),
-  el('p', { class: 'hint' }, 'Your project saves automatically on this device.'),
-  el('div', { class: 'btns' },
-    button('New empty project', () => resetTo(false)),
-    button('Load demo scene', () => resetTo(true)),
-    button('Close', closeOverlay)),
-  el('p', { class: 'hint' }, 'On iPhone: Safari → Share → Add to Home Screen to use it like an app.'),
-  el('p', { class: 'hint' }, `Version ${__VERSION__}`))));
-async function resetTo(demo) {
-  if (!confirm('Replace the current project?')) return;
-  stopPlay(); clearSong(); await assetClear();
-  const p = newProject(); if (!demo) p.objects = [];
-  state.sel = null; state.t = 0; setProject(p); closeOverlay();
+// ---------- projects ----------
+let lastThumb = 0;
+function thumbnail() {
+  const src = world.stage.canvas; if (!src.width) return null;
+  const c = document.createElement('canvas'); c.width = 240; c.height = Math.round(240 * src.height / src.width);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.7);
 }
+onSave((id, json) => {
+  if (!id) return Promise.resolve();
+  const now = performance.now(), thumb = !exporting && now - lastThumb > 4000 ? thumbnail() : null;
+  if (thumb) lastThumb = now;
+  return projects.saveProject(id, json, thumb);
+});
+
+async function openProject(id, p = null) {
+  await flushSave(); stopPlay(); clearSong();
+  p = p || (await projects.readProject(id));
+  if (!p || p.schema !== SCHEMA) { toast('That project could not be opened.'); return; }
+  upgrade(p);
+  if (p.song) { try { const a = await assetGet(p.song.asset); if (a) await loadSong(a.files[0].blob); } catch (e) { console.warn(e); } }
+  state.projectId = id; await projects.setCurrent(id);
+  state.sel = null; state.cue = null; state.ev = null; state.t = 0;
+  setProject(p); lastThumb = 0;
+}
+async function newProjectFrom(demo) {
+  const p = newProject(); if (!demo) p.objects = [];
+  p.name = demo ? 'Demo scene' : 'Untitled';
+  const id = await projects.createProject(p); await openProject(id, p);
+}
+const fmtDate = (ms) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+
+async function showProjects() {
+  await flushSave();
+  const list = await projects.listProjects();
+  const cards = list.map((e) => {
+    const cur = e.id === state.projectId;
+    const menu = (ev) => {
+      ev.stopPropagation();
+      openOverlay(el('div', { class: 'box' }, el('h3', {}, e.name),
+        el('div', { class: 'btns col' },
+          button('Rename', async () => { const n = prompt('Project name', e.name); if (!n) return;
+            if (cur) commit((q) => { q.name = n; }); else await projects.renameProject(e.id, n); showProjects(); }),
+          button('Duplicate', async () => { await projects.duplicateProject(e.id); showProjects(); }),
+          button('Delete', async () => {
+            if (!confirm(`Delete “${e.name}”? This cannot be undone.`)) return;
+            await projects.deleteProject(e.id);
+            if (cur) { const rest = await projects.listProjects(); if (rest.length) await openProject(rest[0].id); else await newProjectFrom(true); }
+            await projects.cleanAssets(state.project); showProjects();
+          }, 'danger'),
+          button('Back', showProjects))));
+    };
+    return el('div', { class: 'pcard' + (cur ? ' on' : ''), onclick: async () => { if (!cur) await openProject(e.id); closeOverlay(); } },
+      e.thumb ? el('img', { src: e.thumb }) : el('div', { class: 'pthumb' }, '◆'),
+      el('div', { class: 'pmeta' }, el('b', {}, e.name), el('span', {}, cur ? 'Open now' : fmtDate(e.updated))),
+      el('button', { class: 'pmore', title: 'More', onclick: menu }, '⋯'));
+  });
+  const fileIn = el('input', { type: 'file', accept: '.nadrisk,.zip', style: { display: 'none' } });
+  fileIn.addEventListener('change', async () => {
+    const f = fileIn.files[0]; if (!f) return;
+    try { toast('Opening project file…'); const id = await projects.importProjectFile(f); await openProject(id); closeOverlay(); }
+    catch (err) { toast('Could not open: ' + err.message); }
+  });
+  openOverlay(el('div', { class: 'box wide' },
+    el('h3', {}, 'Projects'),
+    el('div', { class: 'btns' },
+      button('＋ New project', async () => { await newProjectFrom(false); closeOverlay(); }, 'primary'),
+      button('Demo scene', async () => { await newProjectFrom(true); closeOverlay(); })),
+    el('div', { class: 'pgrid' }, ...cards),
+    el('h4', {}, 'Move between devices'),
+    el('p', { class: 'hint' }, 'A project file holds the project with its song, models and images. Save it on one device (AirDrop, iCloud Drive, Files) and open it on another.'),
+    el('div', { class: 'btns' },
+      button('Save project file…', saveProjectFile),
+      el('label', { class: 'btn' }, 'Open project file…', fileIn)),
+    el('p', { class: 'hint' }, 'Projects save automatically on this device. On iPhone: Safari → Share → Add to Home Screen to use it like an app.'),
+    el('p', { class: 'hint' }, `Version ${__VERSION__}`),
+    el('div', { class: 'btns' }, button('Close', closeOverlay))));
+}
+async function saveProjectFile() {
+  await flushSave();
+  const blob = await projects.exportProjectFile(state.project);
+  const name = safeName(state.project.name) + '.nadrisk', file = new File([blob], name, { type: 'application/zip' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = el('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove();
+}
+const safeName = (n) => (n || 'project').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 40) || 'project';
+$('#btn-menu').addEventListener('click', showProjects);
+$('#proj-name').addEventListener('click', showProjects);
 
 // ---------- overlays ----------
 function openOverlay(node, sheet = false) { overlay.replaceChildren(node); overlay.classList.toggle('sheet-mode', sheet); overlay.hidden = false; }
@@ -301,7 +375,7 @@ function doRenderStill(mode, peek = false) {
 }
 function showResult(blob, type, ext, peek = false) {
   const url = URL.createObjectURL(blob);
-  const name = `nadrisk-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`;
+  const name = `${safeName(state.project.name)}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.${ext}`;
   const media = type.startsWith('video') ? el('video', { src: url, controls: true, playsinline: true }) : el('img', { src: url });
   const file = new File([blob], name, { type });
   const canShare = navigator.canShare && navigator.canShare({ files: [file] });
@@ -362,20 +436,19 @@ onChange(async (kind) => {
   orbitBtn.hidden = state.project.cues.length > 0;
   if (state.cue && !selectedCue()) state.cue = null;
   if (state.ev && !selectedEvent()) state.ev = null;
+  $('#proj-name').textContent = state.project.name;
   layout(); refreshPanel(); reportErrors();
 });
 
 // ---------- boot ----------
 (async function boot() {
-  let p = null;
-  try { const s = await kvGet('project'); if (s) p = JSON.parse(s); } catch {}
-  if (!p || p.schema !== SCHEMA) p = newProject();
-  upgrade(p);
-  if (p.song) {
-    try { const a = await assetGet(p.song.asset); if (a) await loadSong(a.files[0].blob); } catch (e) { console.warn(e); }
-  }
-  state.t = 0;
-  setProject(p);
+  let id = null;
+  try {
+    const list = await projects.listProjects(), cur = await projects.currentId();
+    id = list.some((e) => e.id === cur) ? cur : list.length ? list[0].id : null;
+  } catch (e) { console.warn(e); }
+  if (id) await openProject(id);
+  if (!state.project) await newProjectFrom(true);
   window.__app = { world, state, audio, ctx }; // for tests
 })();
 

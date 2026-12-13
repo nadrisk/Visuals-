@@ -1,6 +1,6 @@
 // Light rhythm: turns the song's transients, the cues and your light events into light levels for
 // this exact moment. Pure functions of (project, time), so preview and export always match.
-import { Color3 } from '@babylonjs/core';
+import { Color3 } from './bjs.js';
 
 export const RHYTHMS = [
   ['hold', 'Hold'], ['pulse', 'Pulse'], ['strobe', 'Strobe'], ['chase', 'Chase'],

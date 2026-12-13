@@ -1,5 +1,5 @@
 // Outlines → extruded 3D meshes. Sources: font glyphs (3D text), PNG alpha (logos/artwork), SVG (rasterized then traced).
-import { MeshBuilder, Mesh, Vector3, VertexBuffer, TransformNode } from '@babylonjs/core';
+import { MeshBuilder, Mesh, Vector3, VertexBuffer, TransformNode } from './bjs.js';
 import earcut from 'earcut';
 import { parse as parseFont } from 'opentype.js';
 

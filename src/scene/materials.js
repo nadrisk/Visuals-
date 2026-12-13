@@ -1,6 +1,6 @@
 // Surface presets and detail maps. Each preset sets up a physically based material once; color,
 // gloss and detail are applied every frame from the project, so sliders never rebuild anything.
-import { PBRMaterial, Color3, Texture } from '@babylonjs/core';
+import { PBRMaterial, Color3, Texture } from './bjs.js';
 
 export const SURFACES = {
   original: { label: 'Original', swatch: 'linear-gradient(135deg,#888,#ccc)', models: true },

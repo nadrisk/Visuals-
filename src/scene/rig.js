@@ -3,7 +3,7 @@
 // Light on the objects comes from a few "wash" lights that sum up the fixtures, which keeps it fast.
 import {
   MeshBuilder, StandardMaterial, Color3, Vector3, Matrix, TransformNode, PointLight, DynamicTexture, Mesh, Scene, Texture,
-} from '@babylonjs/core';
+} from './bjs.js';
 
 export const RIGS = {
   none: { label: 'None', swatch: '#161616' },

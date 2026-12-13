@@ -5,16 +5,18 @@
 // rules are exact.
 import {
   MeshBuilder, TransformNode, PBRMaterial, Color3, Vector3, Quaternion, Matrix, Texture, FilesInputStore, ImportMeshAsync, VertexBuffer,
-} from '@babylonjs/core';
-import '@babylonjs/loaders/OBJ/index.js';
-import '@babylonjs/loaders/glTF/index.js';
-import '@babylonjs/loaders/STL/index.js';
+} from './bjs.js';
 import { buildText, extrudeLoops, imageLoops } from './extrude.js';
 import { makeMaterial, applySurface } from './materials.js';
 import { assetGet } from '../core/store.js';
 import { arrayOffsets, keyState, reaction, swapState, spinAngle } from './motion.js';
 
 const D2R = Math.PI / 180;
+// Model importers are only downloaded the first time a model is used.
+let loaders = null;
+const loadLoaders = () => loaders || (loaders = Promise.all([
+  import('@babylonjs/loaders/OBJ/index.js'), import('@babylonjs/loaders/glTF/index.js'), import('@babylonjs/loaders/STL/index.js'),
+]));
 const MODEL_EXT = /\.(glb|gltf|obj|stl)$/i;
 export const MIN_FLOAT = 0.08; // smallest gap between a floating object and the floor
 // Text letters and some models come without texture coordinates; detail maps need them.
@@ -117,6 +119,7 @@ export class Objects {
         if (!main && MODEL_EXT.test(base)) main = base;
       }
       if (!main) throw new Error('no .glb, .gltf, .obj or .stl file found');
+      await loadLoaders();
       const res = await ImportMeshAsync(main, scene, { rootUrl: 'file:' });
       for (const node of [...res.meshes, ...(res.transformNodes || [])]) if (!node.parent) node.parent = pivot;
       for (const g of res.animationGroups || []) g.stop();

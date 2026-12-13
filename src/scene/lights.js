@@ -1,6 +1,6 @@
 // Look lights: a key light (with shadows), a rim light from behind and a soft colored fill.
 // Lights are placed on a dome around the scene, so they can never sink below the floor.
-import { SpotLight, HemisphericLight, ShadowGenerator, Vector3, Color3 } from '@babylonjs/core';
+import { SpotLight, HemisphericLight, ShadowGenerator, Vector3, Color3 } from './bjs.js';
 
 const D2R = Math.PI / 180;
 

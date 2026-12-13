@@ -4,7 +4,7 @@ Music visuals in the browser, for iPhone and Mac. Arrange sculptures, light them
 
 Live: https://nadrisk.github.io/Visuals-/
 
-## What works now (Phases A–E)
+## What works now (Phases A–F)
 
 - **Scene:** ＋ Add shapes, 3D text, PNG/SVG extrusion and models (OBJ+MTL+textures, GLB, STL, or a ZIP). Layer list, hide, rename, duplicate, delete.
 - **Safe placement:** Ground, Plinth or Float. Move objects on the top-down floor pad; they never go below the floor or inside each other (unless you tick Allow overlap). Size slider, turn dial with 15° snap.
@@ -18,13 +18,15 @@ Live: https://nadrisk.github.io/Visuals-/
 - **Light events:** your own Hit, Flash, Fade in, Fade out, Swell, Burst, Hits on… and Blackout, placed at the playhead (L). Put them in Front (glare toward the camera), Back (ambiance behind the subject) or on the Rig. Drag them on the timeline; drag the right edge to lengthen.
 - **Timeline:** load a song, tempo + first beat detection, bar grid over the waveform.
 - **Cues:** drop cues on the song (◆+ or M), drag them on the timeline (snap to bar / beat). Each cue sets the camera: look at (whole scene or one object), side, height (worm's eye → bird's eye), distance (macro → wide) and lens. The camera glides between cues with no stops; arrive by Glide, Cut or Push through. Drag in the viewer to set the selected cue's angle. Auto cues finds the intro, builds, breaks and drops of your song. Drift keeps held shots alive; Loop makes the end glide back into the start.
-- **Export:** whole song or one section (cue → next cue), ⚡ Fast or ✨ Hyperreal, 360p–1080p, 24/30/60 fps, 16:9 / 9:16 / 1:1 / 4:5, with the song. "Peek Hyperreal" renders the current frame.
+- **Projects:** as many as you like on each device, with thumbnails (☰ or tap the project name). Rename, duplicate, delete. Save project file… packs the project with its song, models and images into one .nadrisk file to move between iPhone and Mac.
+- **Export:** presets (Reel / TikTok, YouTube, Square, 4:5, Quick draft, Final), motion blur for ✨ Hyperreal, the screen stays on while rendering, files are named after the project. ✨ peek in the viewer renders this frame in Hyperreal.
+- **Export details:** whole song or one section (cue → next cue), ⚡ Fast or ✨ Hyperreal, 360p–1080p, 24/30/60 fps, 16:9 / 9:16 / 1:1 / 4:5, with the song. "Peek Hyperreal" renders the current frame.
 
 Keys: Space play · M add cue · L add light hit · J / K previous / next cue · ⌘Z / ⇧⌘Z undo/redo · ⌘D duplicate · Delete remove.
 
 ## Coming next
 
-F finish: thumbnails, export polish, Hyperreal accumulation, device checklist.
+All planned phases are in. See docs/DEVICE-CHECKLIST.md for a quick test on iPhone and Mac.
 
 ## Develop
 

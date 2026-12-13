@@ -2,7 +2,7 @@
 // side, how high, how close and through which lens. Between cues the camera travels on a smooth
 // curve whose speed stays continuous through every cue. All values are bounded and the camera
 // always aims at its subject, so no position can be "wrong".
-import { Vector3 } from '@babylonjs/core';
+import { Vector3 } from './bjs.js';
 
 const D2R = Math.PI / 180;
 export const LENSES = { wide: 70, normal: 45, tele: 28 };

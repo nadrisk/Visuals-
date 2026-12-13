@@ -1,13 +1,12 @@
 // Project data, undo / redo and autosave. The 3D world reads this every frame, so most edits
 // need nothing more than changing the data.
-import { kvSet } from './store.js';
 import { defaultArray, defaultMotion } from '../scene/motion.js';
 
 export const SCHEMA = 'studio-1';
 
 const defaultRig = () => ({ preset: 'halo', haze: 0.3, glow: 0.4, flashSafe: true, sens: { kick: 0.5, snare: 0.5, hats: 0.5 }, base: { mode: 'pulse', trigger: 'kick', level: 0.8 } });
 
-export const state = { project: null, sel: null, cue: null, ev: null, tab: 'scene', t: 0 };
+export const state = { project: null, projectId: null, sel: null, cue: null, ev: null, tab: 'scene', t: 0 };
 
 let listeners = [];
 let undoStack = [], redoStack = [], pending = null, saveTimer = null;
@@ -18,9 +17,16 @@ const snapshot = () => JSON.stringify(state.project);
 
 export const uid = () => Math.random().toString(36).slice(2, 9);
 
+// Autosave: the saver (set by the app) stores the project under its id.
+let saver = null;
+export const onSave = (fn) => { saver = fn; };
 function scheduleSave() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => kvSet('project', snapshot()).catch(() => {}), 400);
+  saveTimer = setTimeout(flushSave, 400);
+}
+export function flushSave() {
+  clearTimeout(saveTimer); saveTimer = null;
+  if (saver && state.project) return saver(state.projectId, snapshot()).catch(() => {});
 }
 
 export function setProject(p) {
@@ -86,6 +92,7 @@ export function newObject(kind, extra = {}) {
 export function newProject() {
   return {
     schema: SCHEMA,
+    name: 'Untitled',
     aspect: '16:9',
     length: 20, // seconds, used when no song is loaded
     song: null, // { asset, name, duration, bpm, offset }
@@ -98,7 +105,7 @@ export function newProject() {
     look: { mood: 'studio', keyAngle: -40, keyHeight: 45, brightness: 1, rim: 1, softness: 0.5 },
     world: { bg: 'gradient', bgTop: '#3b3946', bgBottom: '#0e0d12', floor: 'gloss', floorColor: '#1b1a21', plinthColor: '#dcd8e2', bgImage: null, bgDim: 1 },
     grade: defaultGrade(),
-    export: { mode: 'fast', res: 1080, fps: 30, audio: true },
+    export: { mode: 'fast', res: 1080, fps: 30, audio: true, blur: false },
     objects: [
       newObject('shape', { shape: 'knot', place: 'plinth', size: 1.1, material: { preset: 'iridescent', color: '#d8d4ec', gloss: 0.85 } }),
       newObject('shape', { shape: 'sphere', place: 'float', x: -1.7, z: 0.6, height: 0.9, size: 0.6, material: { preset: 'chrome', color: '#e8e8f0', gloss: 0.95 } }),
@@ -111,6 +118,7 @@ export const duration = (p) => (p.song && p.song.duration) || p.length;
 
 // Fill in fields added after a project was first saved.
 export function upgrade(p) {
+  p.name = p.name || 'Untitled';
   p.cues = p.cues || [];
   p.cam = { snap: 'bar', loop: false, drift: 1.5, ...p.cam };
   p.rig = { ...defaultRig(), ...p.rig };

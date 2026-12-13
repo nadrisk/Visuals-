@@ -21,3 +21,5 @@ export const assetGet = (k) => tx('assets', 'readonly', (s) => s.get(k));
 export const assetSet = (k, v) => tx('assets', 'readwrite', (s) => s.put(v, k));
 export const assetDel = (k) => tx('assets', 'readwrite', (s) => s.delete(k));
 export const assetClear = () => tx('assets', 'readwrite', (s) => s.clear());
+export const kvDel = (k) => tx('kv', 'readwrite', (s) => s.delete(k));
+export const assetKeys = () => tx('assets', 'readonly', (s) => s.getAllKeys());

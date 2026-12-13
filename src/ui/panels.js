@@ -344,18 +344,33 @@ function songSections(ctx) {
 }
 
 // ---------- Export ----------
+const EXPORT_PRESETS = {
+  reel: { label: '📱 Reel / TikTok', v: { aspect: '9:16', res: 1080, fps: 30, mode: 'fast' } },
+  youtube: { label: '▶ YouTube', v: { aspect: '16:9', res: 1080, fps: 30, mode: 'fast' } },
+  post: { label: '◻ Square post', v: { aspect: '1:1', res: 1080, fps: 30, mode: 'fast' } },
+  portrait: { label: '▯ 4:5 post', v: { aspect: '4:5', res: 1080, fps: 30, mode: 'fast' } },
+  draft: { label: '⚡ Quick draft', v: { res: 360, fps: 24, mode: 'fast' } },
+  final: { label: '✨ Final', v: { res: 1080, fps: 30, mode: 'hyper' } },
+};
+
 export function exportPanel(ctx) {
   const p = state.project, e = p.export;
   const rg = exportRange(p);
   const info = el('div', { class: 'hint' }, `${fmtTime(rg.from)}–${fmtTime(rg.to)} · ${e.res}p · ${e.fps} fps`);
   const cues = sortedCues(p);
   const rangeOpts = [['all', 'Whole song'], ...cues.map((c, i) => [c.id, `${c.name} → ${i + 1 < cues.length ? cues[i + 1].name : 'end'} (${fmtTime(c.t)})`])];
+  const isP = (k) => Object.entries(EXPORT_PRESETS[k].v).every(([a, b]) => (a === 'aspect' ? p.aspect : e[a]) === b);
   return [
+    section('Presets',
+      el('div', { class: 'chips' }, ...Object.entries(EXPORT_PRESETS).map(([k, x]) =>
+        el('button', { class: 'chip2' + (isP(k) ? ' on' : ''), onclick: () => commit(() => { for (const [a, b] of Object.entries(x.v)) { if (a === 'aspect') p.aspect = b; else e[a] = b; } }) }, x.label)))),
     section('Render mode',
       seg(null, [['fast', '⚡ Fast'], ['hyper', '✨ Hyperreal']], () => e.mode, (v) => { e.mode = v; }),
       hint(e.mode === 'fast'
         ? 'Fast renders in about real time. Same cues, lights and timing as Hyperreal.'
         : 'Hyperreal adds soft shadows, contact shading and supersampling. Takes much longer.'),
+      e.mode === 'hyper' ? toggle('Motion blur', () => e.blur, (v) => { e.blur = v; }) : null,
+      e.mode === 'hyper' && e.blur ? hint('Blends 4 moments inside each frame, like a film camera. About 4× longer.') : null,
       button('Peek Hyperreal (this frame)', () => ctx.peek())),
     section('Output',
       seg('Resolution', RESOLUTIONS.map((r) => [r, r + 'p']), () => e.res, (v) => { e.res = v; }),

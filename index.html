@@ -14,7 +14,7 @@
 <body>
   <div id="app">
     <header id="topbar">
-      <div class="brand">nadrisk<span>studio</span></div>
+      <div class="brand">nadrisk<span>studio</span><button id="proj-name" title="Projects"></button></div>
       <div class="top-actions">
         <button id="btn-undo" title="Undo (⌘Z)">↶</button>
         <button id="btn-redo" title="Redo (⇧⌘Z)">↷</button>
@@ -27,6 +27,7 @@
         <canvas id="render-canvas"></canvas>
         <button id="btn-orbit" class="chip" title="Slow orbit preview">⟳ orbit</button>
         <div id="draft-badge" hidden>draft preview</div>
+        <button id="btn-peek" class="chip" title="Render this frame in Hyperreal">✨ peek</button>
       </div>
     </main>
     <div id="transport">

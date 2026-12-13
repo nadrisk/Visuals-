@@ -3,7 +3,7 @@ import {
   Engine, Scene, Color3, Color4, Vector3, MeshBuilder, PBRMaterial, DynamicTexture, Layer, Texture,
   EquiRectangularCubeTexture, MirrorTexture, Plane, DefaultRenderingPipeline, SSAO2RenderingPipeline,
   ImageProcessingConfiguration, FreeCamera, ColorCurves,
-} from '@babylonjs/core';
+} from './bjs.js';
 import { assetGet } from '../core/store.js';
 
 const hex = (h) => Color3.FromHexString(h || '#000000');

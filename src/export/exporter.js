@@ -1,9 +1,5 @@
 // Frame-by-frame export: every frame is rendered as long as it needs, so the video is always smooth
 // even on a slow device. MP4 (H.264 + AAC) via WebCodecs / Mediabunny.
-import {
-  Output, Mp4OutputFormat, BufferTarget, CanvasSource, AudioBufferSource, getFirstEncodableVideoCodec, canEncodeAudio,
-  QUALITY_HIGH, QUALITY_MEDIUM,
-} from 'mediabunny';
 import { sliceSong, audio } from '../core/audio.js';
 import { duration } from '../core/state.js';
 import { MODES } from '../scene/stage.js';
@@ -21,7 +17,8 @@ export function outputSize(aspectKey, res) {
 export function plan(project, mode = project.export.mode, res = project.export.res) {
   const e = project.export, { w, h } = outputSize(project.aspect, res);
   const { from, to } = exportRange(project);
-  return { w, h, fps: e.fps, from, to, frames: Math.max(1, Math.round((to - from) * e.fps)), mode, ss: MODES[mode].ss };
+  const blur = mode === 'hyper' && e.blur ? 4 : 1;
+  return { w, h, fps: e.fps, from, to, frames: Math.max(1, Math.round((to - from) * e.fps)), mode, ss: MODES[mode].ss, blur };
 }
 
 // Whole song, or one section: from a cue to the next cue.
@@ -55,10 +52,16 @@ function surface(w, h) {
   const g = c.getContext('2d', { alpha: false }); g.imageSmoothingQuality = 'high';
   return { c, g };
 }
-function draw(world, project, t, out, pl) {
-  world.frame(project, t, pl.w / pl.h);
-  world.render();
-  out.g.drawImage(world.stage.canvas, 0, 0, pl.w, pl.h);
+// Motion blur: average several moments inside a half-frame shutter (180°), centered on t.
+function draw(world, project, t, out, pl, blur = pl.blur) {
+  for (let k = 0; k < blur; k++) {
+    const tk = blur > 1 ? t + ((k + 0.5) / blur - 0.5) * (0.5 / pl.fps) : t;
+    world.frame(project, Math.max(0, tk), pl.w / pl.h);
+    world.render();
+    out.g.globalAlpha = 1 / (k + 1); // running average
+    out.g.drawImage(world.stage.canvas, 0, 0, pl.w, pl.h);
+  }
+  out.g.globalAlpha = 1;
 }
 const breathe = () => new Promise((r) => setTimeout(r, 0));
 
@@ -76,13 +79,18 @@ export async function estimate(world, project) {
 export async function renderStill(world, project, t, mode, minRes = 0) {
   const pl = plan(project, mode, Math.max(minRes, project.export.res)), restore = enter(world, pl), out = surface(pl.w, pl.h);
   try {
-    draw(world, project, t, out, pl); await breathe();
-    draw(world, project, t, out, pl);
+    draw(world, project, t, out, pl, 1); await breathe();
+    draw(world, project, t, out, pl, 1);
     return await new Promise((r) => out.c.toBlob(r, 'image/png'));
   } finally { restore(); }
 }
 
 export async function renderVideo(world, project, { onProgress, preview, signal }) {
+  // the video encoder is only downloaded when you first export
+  const {
+    Output, Mp4OutputFormat, BufferTarget, CanvasSource, AudioBufferSource, getFirstEncodableVideoCodec, canEncodeAudio,
+    QUALITY_HIGH, QUALITY_MEDIUM,
+  } = await import('mediabunny');
   const pl = plan(project), { w, h, fps, from, to, frames } = pl;
   const codec = await getFirstEncodableVideoCodec(['avc', 'hevc', 'vp9', 'av1'], { width: w, height: h });
   if (!codec) throw new Error('This browser cannot encode video. Update iOS / Safari, or use Chrome on the Mac.');
@@ -99,6 +107,8 @@ export async function renderVideo(world, project, { onProgress, preview, signal 
   await output.start();
   if (asrc) await asrc.add(abuf);
   const restore = enter(world, pl), t0 = performance.now();
+  // keep the screen on while rendering (a phone that locks pauses the render)
+  let lock = null; try { lock = await navigator.wakeLock?.request('screen'); } catch {}
   try {
     draw(world, project, from, out, pl);
     for (let i = 0; i < frames; i++) {
@@ -116,6 +126,6 @@ export async function renderVideo(world, project, { onProgress, preview, signal 
   } catch (e) {
     try { await output.cancel(); } catch {}
     throw e;
-  } finally { restore(); }
+  } finally { restore(); try { lock && (await lock.release()); } catch {} }
   return new Blob([output.target.buffer], { type: 'video/mp4' });
 }
