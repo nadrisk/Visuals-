@@ -75,7 +75,7 @@ export class Objects {
 
   casters() {
     const out = [];
-    for (const n of this.nodes.values()) { out.push(...n.meshes); if (n.plinth) out.push(n.plinth); }
+    for (const n of this.nodes.values()) { out.push(...n.meshes); if (n.plinth) out.push(n.plinth); for (const c of n.copies || []) out.push(...c.insts); } // copies cast their own shadows
     return out;
   }
 
@@ -222,7 +222,7 @@ export class Objects {
     const want = count - 1;
     if ((n.copies || []).length === want && n.copyMeshes === n.meshes && n.copyPlinth === !!n.plinth) return;
     this.clearCopies(n); n.copyMeshes = n.meshes; n.copyPlinth = !!n.plinth;
-    if (want <= 0) return;
+    if (want <= 0) { this.onChange(); return; }
     // each mesh's transform relative to the object's root, so instances reproduce the hierarchy
     n.root.computeWorldMatrix(true);
     const inv = n.root.getWorldMatrix().clone().invert();
@@ -238,6 +238,7 @@ export class Objects {
       if (pl) pl.metadata = n.plinth.metadata;
       n.copies.push({ node, insts, plinth: pl });
     }
+    this.onChange(); // new copies → shadow and mirror lists
   }
 
   // Place everything for time t. ctx = { hits, bpm, offset } for beat reactions.

@@ -145,7 +145,8 @@ export class Stage {
   }
 
   buildFloor(w) {
-    if (this.floor) { this.floor.dispose(false, true); this.floor = null; }
+    // keep shared textures (fade, environment) alive: dispose only the floor's own material
+    if (this.floor) { const m = this.floor.material; this.floor.dispose(); if (m) m.dispose(false, false); this.floor = null; }
     if (this.mirror) { this.mirror.dispose(); this.mirror = null; }
     if (w.floor === 'none') return;
     const scene = this.scene; let mesh;
