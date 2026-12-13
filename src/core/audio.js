@@ -4,7 +4,7 @@ const FR = 60; // feature frames per second
 
 export const audio = {
   ctx: null, buffer: null, name: '', features: null, // {level,bass,highs,kick}: Float32Array
-  bpm: 120, lfo1: { rate: 1, shape: 'sine' }, lfo2: { rate: 4, shape: 'saw' },
+  bpm: 120, offset: 0, stems: [], midi: null, midiOffset: 0, lfo1: { rate: 1, shape: 'sine' }, lfo2: { rate: 4, shape: 'saw' },
   playing: false, src: null, startedAt: 0, offset: 0,
 };
 
@@ -20,7 +20,7 @@ function getCtx() {
 
 function lfoValue(l, t) {
   const period = (l.rate * 60) / audio.bpm; // rate in beats
-  const ph = ((t / period) % 1 + 1) % 1;
+  const ph = (((t - audio.offset) / period) % 1 + 1) % 1;
   switch (l.shape) {
     case 'saw': return ph;
     case 'square': return ph < 0.5 ? 1 : 0;
@@ -34,9 +34,19 @@ function lfoValue(l, t) {
 export function modSource(src, t) {
   if (src === 'lfo1') return lfoValue(audio.lfo1, t);
   if (src === 'lfo2') return lfoValue(audio.lfo2, t);
-  const f = audio.features;
-  if (!f || !f[src]) return 0;
-  const arr = f[src];
+  if (src.startsWith('midi')) return midiValue(src, t);
+  let arr;
+  if (src.startsWith('stem')) {
+    const s = audio.stems[parseInt(src.slice(4))]; if (!s) return 0;
+    arr = src.endsWith('H') ? s.hits : s.level;
+  } else {
+    const f = audio.features;
+    if (!f || !f[src]) return 0;
+    arr = f[src];
+  }
+  return sampleCurve(arr, t);
+}
+function sampleCurve(arr, t) {
   const x = t * FR;
   const i = Math.floor(x);
   if (i < 0) return arr[0] || 0;
@@ -46,7 +56,82 @@ export function modSource(src, t) {
 }
 
 export function beatPhase(t, perBeat) {
-  return ((t * (audio.bpm / 60) * perBeat) % 1 + 1) % 1;
+  return (((t - audio.offset) * (audio.bpm / 60) * perBeat) % 1 + 1) % 1;
+}
+// Index of the current beat-grid cell of `beats` beats (for camera cuts etc.)
+export function beatIndex(t, beats) {
+  return Math.floor(((t - audio.offset) * audio.bpm) / 60 / beats);
+}
+export function beatCellStart(t, beats) {
+  const len = (60 / audio.bpm) * beats;
+  return audio.offset + beatIndex(t, beats) * len;
+}
+
+// ---- Tempo + first-beat detection (autocorrelation of the onset curve) ----
+export function detectTempo() {
+  const f = audio.features; if (!f) return null;
+  const lv = f.levelRaw, bs = f.bassRaw, n = lv.length;
+  const raw = new Float32Array(n);
+  for (let i = 1; i < n; i++) raw[i] = Math.max(0, lv[i] - lv[i - 1]) + 1.5 * Math.max(0, bs[i] - bs[i - 1]);
+  // Light gaussian smoothing so fractional beat lengths compare fairly with whole-frame ones.
+  const G = [-4, -3, -2, -1, 0, 1, 2, 3, 4].map((k) => Math.exp(-0.5 * (k / 1.5) ** 2));
+  const gs = G.reduce((a, b) => a + b, 0);
+  const on = new Float32Array(n); let mean = 0;
+  for (let i = 0; i < n; i++) { let v = 0; for (let k = -4; k <= 4; k++) { const j = i + k; if (j >= 0 && j < n) v += raw[j] * G[k + 4]; } on[i] = v / gs; mean += on[i]; }
+  mean /= n;
+  for (let i = 0; i < n; i++) on[i] = Math.max(0, on[i] - mean);
+  const at = (x) => { const i = Math.floor(x), k = x - i; return i + 1 < n ? on[i] * (1 - k) + on[i + 1] * k : 0; };
+  const ac = (lag) => { let s = 0; for (let i = 0; i + lag < n - 1; i++) s += on[i] * at(i + lag); return s; };
+  let best = 120, bestScore = -1;
+  for (let bpm = 70; bpm <= 180; bpm += 0.1) {
+    const lag = (FR * 60) / bpm;
+    let sc = ac(lag) + ac(lag * 2) + ac(lag * 4) + ac(lag * 8); // 1, 2, 4, 8 beats
+    sc *= 1 - 0.0025 * Math.abs(bpm - 125);
+    if (sc > bestScore) { bestScore = sc; best = bpm; }
+  }
+  if (Math.abs(best - Math.round(best)) < 0.35) best = Math.round(best);
+  // phase: offset that lines the grid up with the strongest onsets
+  const P = (FR * 60) / best; let bestPh = 0, bestPhS = -1;
+  for (let ph = 0; ph < P; ph += 0.25) {
+    let s = 0; for (let x = ph; x < n; x += P) s += at(x);
+    if (s > bestPhS) { bestPhS = s; bestPh = ph; }
+  }
+  return { bpm: Math.round(best * 10) / 10, offset: bestPh / FR };
+}
+
+// ---- Stems: extra audio files analyzed into their own level + hits curves ----
+async function analyze(buffer) {
+  const lv = await bandRms(buffer, null, 0);
+  const levelRaw = Float32Array.from(lv); normalize(lv);
+  return { level: smooth(lv, 0.5, 0.12), hits: kickEnvelope(lv), levelRaw };
+}
+export async function addStem(fileOrBlob, name) {
+  const ctx = getCtx();
+  const buf = await ctx.decodeAudioData(await fileOrBlob.arrayBuffer());
+  const a = await analyze(buf);
+  audio.stems.push({ name, level: a.level, hits: a.hits });
+}
+export function clearStems() { audio.stems = []; }
+
+// ---- MIDI: note-on events become envelopes ----
+export function setMidi(m) { audio.midi = m; }
+function midiValue(kind, t) {
+  const m = audio.midi; if (!m) return 0;
+  let v = 0;
+  for (const e of m.notes) {
+    if (e.t + audio.midiOffset > t) break;
+    if (kind === 'midiLow' && e.note >= 60) continue;
+    if (kind === 'midiHigh' && e.note < 60) continue;
+    const dt = t - e.t - audio.midiOffset;
+    if (dt < 0.6) v = Math.max(v, (kind === 'midiVel' ? e.vel : 1) * Math.exp(-dt * 8));
+  }
+  return v;
+}
+export function modSourceList() {
+  const l = [...MOD_SOURCES];
+  audio.stems.forEach((s, i) => { l.push([`stem${i}L`, `Stem "${s.name}" level`], [`stem${i}H`, `Stem "${s.name}" hits`]); });
+  if (audio.midi) l.push(['midiAll', 'MIDI: any note'], ['midiVel', 'MIDI: velocity'], ['midiLow', 'MIDI: low notes (< C4)'], ['midiHigh', 'MIDI: high notes (≥ C4)']);
+  return l;
 }
 
 async function bandRms(buffer, type, freq) {
@@ -110,8 +195,10 @@ export async function loadSong(fileOrBlob, name) {
   const [level, bass, highs] = await Promise.all([
     bandRms(audioBuffer, null, 0), bandRms(audioBuffer, 'lowpass', 140), bandRms(audioBuffer, 'highpass', 5000),
   ]);
+  const levelRaw = Float32Array.from(level), bassRaw = Float32Array.from(bass);
   normalize(level); normalize(bass); normalize(highs);
   audio.features = {
+    levelRaw, bassRaw,
     level: smooth(level, 0.5, 0.12), bass: smooth(bass, 0.6, 0.15),
     highs: smooth(highs, 0.7, 0.25), kick: kickEnvelope(bass),
   };

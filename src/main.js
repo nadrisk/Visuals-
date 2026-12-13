@@ -1,9 +1,10 @@
 import './style.css';
 import { state, setProject, newProject, onChange, undo, redo, newObject, newLight, newShot, LIGHT_SETUPS, MATERIAL_PRESETS, presetValues } from './core/state.js';
 import { kvGet, assetGet, assetClear, kvSet } from './core/store.js';
-import { audio, loadSong, play, stop, currentTime, clearSong } from './core/audio.js';
+import { audio, loadSong, play, stop, currentTime, clearSong, detectTempo, addStem, clearStems, setMidi } from './core/audio.js';
+import { parseMidi } from './core/midi.js';
 import { World3D, ASPECTS } from './scene/world3d.js';
-import { objectsPanel, lookPanel, motionPanel, cameraPanel, audioPanel, exportPanel, fmtDur } from './ui/panels.js';
+import { objectsPanel, lookPanel, fxPanel, motionPanel, cameraPanel, audioPanel, exportPanel, fmtDur } from './ui/panels.js';
 import { estimate, renderVideo, renderStill } from './export/exporter.js';
 import { el, button } from './ui/controls.js';
 
@@ -11,7 +12,7 @@ const $ = (s) => document.querySelector(s);
 const canvas = $('#render-canvas');
 const world = new World3D(canvas);
 const panelEl = $('#panel');
-const PANELS = { objects: objectsPanel, look: lookPanel, motion: motionPanel, camera: cameraPanel, audio: audioPanel, export: exportPanel };
+const PANELS = { objects: objectsPanel, look: lookPanel, fx: fxPanel, motion: motionPanel, camera: cameraPanel, audio: audioPanel, export: exportPanel };
 
 let exporting = false, playing = false, playStart = 0, playOffset = 0;
 
@@ -28,7 +29,25 @@ const ctx = {
   estimate: () => withPause(() => estimate(world, state.project)),
   renderVideo: () => doRenderVideo(),
   renderStill: () => doRenderStill(),
+  reloadStems: () => reloadStems(),
 };
+
+async function reloadStems() {
+  clearStems();
+  for (const st of state.project.audio.stems || []) {
+    const a = await assetGet(st.asset); if (a) await addStem(a.files[0].blob, st.name);
+  }
+}
+async function loadAudioAssets(p) {
+  if (p.audio.songAsset) {
+    try { const a = await assetGet(p.audio.songAsset); if (a) await loadSong(a.files[0].blob, a.name); } catch (e) { console.warn(e); }
+  }
+  try { await reloadStems(); } catch (e) { console.warn(e); }
+  setMidi(null);
+  if (p.audio.midiAsset) {
+    try { const a = await assetGet(p.audio.midiAsset); if (a) setMidi(parseMidi(await a.files[0].blob.arrayBuffer())); } catch (e) { console.warn(e); }
+  }
+}
 
 function refreshPanel() {
   const y = panelEl.scrollTop;
@@ -110,7 +129,7 @@ $('#btn-menu').addEventListener('click', () => {
   openOverlay(box);
 });
 async function resetTo(p) {
-  stopPlay(); clearSong(); await assetClear(); state.sel = null; state.t = 0;
+  stopPlay(); clearSong(); clearStems(); setMidi(null); await assetClear(); state.sel = null; state.t = 0;
   setProject(p); await kvSet('project', JSON.stringify(p));
 }
 
@@ -189,6 +208,7 @@ world.stage.engine.runRenderLoop(() => {
     if (state.t >= state.project.duration) { stopPlay(); state.t = 0; startPlay(); }
   }
   const vp = $('#viewport');
+  world.fps = Math.max(10, Math.min(60, world.stage.engine.getFps() || 60));
   world.frame(state.t, vp.clientWidth / Math.max(1, vp.clientHeight));
   world.render();
   frameTimes.push(world.stage.engine.getDeltaTime()); if (frameTimes.length > 60) frameTimes.shift();
@@ -218,14 +238,17 @@ onChange(async (kind) => {
   let p = null;
   try { const s = await kvGet('project'); if (s) p = JSON.parse(s); } catch {}
   if (!p || p.version !== 1) p = newProject();
+  // migrate projects saved by older versions
+  const fresh = newProject();
+  Object.assign(p, { camMode: 'sequence', cutEvery: 4, cutOrder: 'order', ...p });
+  if (!p.fx) p.fx = fresh.fx;
+  p.audio = { ...fresh.audio, ...p.audio };
   state.t = Math.min(2.5, p.duration);
   setProject(p);
-  if (p.audio.songAsset) {
-    try { const a = await assetGet(p.audio.songAsset); if (a) await loadSong(a.files[0].blob, a.name); } catch (e) { console.warn(e); }
-    refreshPanel();
-  }
+  await loadAudioAssets(p);
+  refreshPanel();
   if (world.errors.length) toast(world.errors.join(' · '));
-  window.__app = { world, state, mods: { newObject, newLight, newShot, LIGHT_SETUPS, MATERIAL_PRESETS, presetValues } }; // for debugging / tests
+  window.__app = { world, state, audio, detectTempo, mods: { newObject, newLight, newShot, LIGHT_SETUPS, MATERIAL_PRESETS, presetValues } }; // for debugging / tests
 })();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});

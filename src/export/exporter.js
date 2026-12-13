@@ -37,11 +37,13 @@ function enterRenderMode(world, w, h, ss, qualityName) {
   const prevStyle = canvas.getAttribute('style') || '';
   st.setQuality(qualityName);
   world.syncStructure();
+  const prevFps = world.fps;
   world.objects.setHighlight(null, false);
   eng.setHardwareScalingLevel(1);
   canvas.style.width = (w * ss) / (window.devicePixelRatio || 1) + 'px';
   eng.setSize(w * ss, h * ss);
   return () => {
+    world.fps = prevFps;
     canvas.setAttribute('style', prevStyle);
     st.setQuality(prevQ || 'standard');
     world.syncStructure();
@@ -115,6 +117,7 @@ export async function renderVideo(world, project, { onProgress, preview, signal 
   await output.start();
   if (asrc) await asrc.add(abuf);
   const restore = enterRenderMode(world, w, h, pl.q.ss, pl.quality);
+  world.fps = fps;
   const t0 = performance.now();
   try {
     const aspect = w / h;

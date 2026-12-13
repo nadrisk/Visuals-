@@ -1,5 +1,5 @@
 // Small UI kit: every control writes into a plain-JSON holder and calls live()/commit().
-import { MOD_SOURCES } from '../core/audio.js';
+import { modSourceList } from '../core/audio.js';
 import { live, commit } from '../core/state.js';
 
 export function el(tag, attrs = {}, ...kids) {
@@ -52,7 +52,7 @@ export function slider(holder, key, schema, opts = {}) {
 
 function modEditor(holder, key, refresh) {
   const m = holder.mods[key] || { src: 'none', amt: 0.3 };
-  const sel = el('select', {}, ...MOD_SOURCES.map(([v, l]) => el('option', { value: v, selected: v === m.src }, l)));
+  const sel = el('select', {}, ...modSourceList().map(([v, l]) => el('option', { value: v, selected: v === m.src }, l)));
   const amt = el('input', { type: 'range', min: -1, max: 1, step: 0.01, value: m.amt });
   const amtVal = el('span', { class: 'val' }, (m.amt * 100).toFixed(0) + '%');
   const save = (c) => {

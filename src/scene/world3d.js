@@ -3,6 +3,7 @@ import { Stage } from './stage.js';
 import { Objects } from './objects.js';
 import { Lights } from './lights.js';
 import { evalCamera } from './cameras.js';
+import { FX } from './fx.js';
 import { audio } from '../core/audio.js';
 
 export const ASPECTS = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:5': 4 / 5 };
@@ -12,6 +13,8 @@ export class World3D {
     this.stage = new Stage(canvas);
     this.objects = new Objects(this.stage);
     this.lights = new Lights(this.stage);
+    this.fx = new FX(this.stage);
+    this.fps = 60;
     this.stage.shadowCasters = () => this.objects.casters();
     this.objects.onStructure = () => { this.structureDirty = true; };
     this.project = null; this.errors = [];
@@ -19,7 +22,8 @@ export class World3D {
 
   async sync(project) {
     this.project = project;
-    audio.bpm = project.audio.bpm; audio.lfo1 = project.audio.lfo1; audio.lfo2 = project.audio.lfo2;
+    const A = project.audio;
+    audio.bpm = A.bpm; audio.offset = A.offset || 0; audio.midiOffset = A.midiOffset || 0; audio.lfo1 = A.lfo1; audio.lfo2 = A.lfo2;
     this.lights.flashSafe = project.export.flashSafe;
     try { await this.objects.sync(project); } catch (e) { this.errors.push(e.message || String(e)); console.error(e); }
     this.syncStructure();
@@ -37,6 +41,7 @@ export class World3D {
     const p = this.project; if (!p) return null;
     if (this.structureDirty) this.syncStructure();
     this.stage.updateWorld(p.world, t);
+    this.fx.update(p.fx, t, this.fps);
     this.objects.evaluate(p, t);
     const bounds = this.objects.bounds(p);
     this.lights.evaluate(p, t, bounds.C, bounds.R);

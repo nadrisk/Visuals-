@@ -1,13 +1,14 @@
 // Scene objects: primitives, imported models, image cards. Placement guardrails live here:
 // grounded objects always sit exactly on the floor; floating objects can never dip below it.
 import {
-  MeshBuilder, TransformNode, PBRMaterial, Color3, Vector3, Texture, DynamicTexture, FilesInputStore, ImportMeshAsync,
+  MeshBuilder, TransformNode, Matrix, Quaternion, PBRMaterial, Color3, Vector3, Texture, DynamicTexture, FilesInputStore, ImportMeshAsync,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/OBJ/index.js';
 import '@babylonjs/loaders/glTF/index.js';
 import '@babylonjs/loaders/STL/index.js';
-import { pv, OBJECT_PARAMS, MATERIAL_PARAMS } from '../core/params.js';
+import { pv, OBJECT_PARAMS, MATERIAL_PARAMS, ARRAY_PARAMS } from '../core/params.js';
 import { evalMotion } from './motion.js';
+import { buildText, extrudeLoops, imageLoops } from './extrude.js';
 import { assetGet } from '../core/store.js';
 import { audio } from '../core/audio.js';
 
@@ -62,6 +63,32 @@ function toPBR(mat, scene) {
   return p;
 }
 
+// ---- Instancing (copies) ----
+function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+export const arrayOn = (o) => o.array && o.array.type && o.array.type !== 'none';
+// Offsets (x, y, z) relative to the object's base spot, plus per-copy random turn / size.
+function arrayLayout(o, t) {
+  const A = o.array, N = Math.round(A.count), sp = pv(A, 'spacing', ARRAY_PARAMS, t), r = rng(A.seed || 1);
+  const out = []; const floating = o.mode === 'floating';
+  for (let i = 0; i < N; i++) {
+    let x = 0, y = 0, z = 0, face = 0;
+    switch (A.type) {
+      case 'line': x = (i - (N - 1) / 2) * sp; break;
+      case 'grid': { const c = Math.ceil(Math.sqrt(N)), rows = Math.ceil(N / c); x = ((i % c) - (c - 1) / 2) * sp; z = (Math.floor(i / c) - (rows - 1) / 2) * sp; break; }
+      case 'ring': { const R = Math.max(sp, (sp * N) / (2 * Math.PI)), a = (i / N) * Math.PI * 2; x = R * Math.sin(a); z = R * Math.cos(a); face = a; break; }
+      case 'spiral':
+        if (floating) { const a = i * 0.55, R = sp * 1.2; x = R * Math.sin(a); z = R * Math.cos(a); y = i * sp * 0.22; face = a; }
+        else { const a = i * 2.39996, R = sp * 0.55 * Math.sqrt(i + 0.5); x = R * Math.sin(a); z = R * Math.cos(a); face = a; }
+        break;
+      case 'scatter': { const R = sp * Math.sqrt(N) * 0.55, a = r() * Math.PI * 2, d = R * Math.sqrt(r()); x = d * Math.sin(a); z = d * Math.cos(a); break; }
+      case 'cloud': { const R = sp * Math.cbrt(N) * 0.6; let px, py, pz; do { px = r() * 2 - 1; py = r() * 2 - 1; pz = r() * 2 - 1; } while (px * px + py * py + pz * pz > 1);
+        x = px * R; z = pz * R; y = floating ? (py + 1) * R : 0; break; }
+    }
+    out.push({ x, y, z, face, turn: (r() * 2 - 1) * Math.PI * A.randTurn, size: 1 + (r() * 2 - 1) * 0.6 * A.randSize, tumble: [r() * 6.28, r() * 6.28] });
+  }
+  return out;
+}
+
 export class Objects {
   constructor(stage) {
     this.stage = stage; this.scene = stage.scene;
@@ -77,7 +104,7 @@ export class Objects {
     for (const [id, n] of this.nodes) if (!ids.has(id)) { n.root.dispose(false, true); this.nodes.delete(id); this.onStructure(); }
     const jobs = [];
     for (const o of project.objects) {
-      const sig = [o.kind, o.shape, o.asset].join('|');
+      const sig = [o.kind, o.shape, o.asset, o.text, o.font, o.fontAsset, o.depth, o.spacing].join('|');
       const msig = [o.material.preset, o.material.color, o.material.tex].join('|');
       let n = this.nodes.get(o.id);
       if (!n || n.sig !== sig) {
@@ -132,6 +159,21 @@ export class Objects {
       const dim = max.subtract(min); const s = 1.5 / Math.max(dim.x, dim.y, dim.z, 1e-6);
       pivot.scaling.setAll(s);
     }
+    else if (o.kind === 'text') {
+      let custom = null;
+      if (o.font === 'custom' && o.fontAsset) { const fa = await assetGet(o.fontAsset); custom = fa && fa.files[0].blob; }
+      const r = await buildText(o.id, o.text, { font: o.font, customFont: custom, depth: o.depth ?? 0.25, spacing: o.spacing ?? 0.04 }, scene);
+      r.root.parent = pivot; meshes = r.letters.map((l) => l.mesh); n.letters = r.letters;
+      if (!meshes.length) throw new Error('No letters to show');
+    } else if (o.kind === 'extrude') {
+      const a = await assetGet(o.asset);
+      if (!a) throw new Error('Image file missing on this device');
+      const f = a.files[0];
+      const r = await imageLoops(f.blob, /\.svg$/i.test(f.name) || (f.blob.type || '').includes('svg'));
+      const m = extrudeLoops(o.id + '-ex', r.loops, o.depth ?? 0.2, scene, r.uvBox);
+      if (!m) throw new Error('Could not find a shape in that image (it needs a transparent background)');
+      m.parent = pivot; meshes = [m];
+    }
     for (const m of meshes) { m.metadata = { objId: o.id }; m.isPickable = true; m.receiveShadows = true; }
     n.meshes = meshes;
     // Center the object on its root so rotations happen around its middle.
@@ -181,7 +223,11 @@ export class Objects {
     for (const o of project.objects) {
       const n = this.nodes.get(o.id); if (!n || !n.ready) continue;
       const s = pv(o, 'size', OBJECT_PARAMS);
-      const r = n.r * s; const cy = o.mode === 'floating' ? pv(o, 'height', OBJECT_PARAMS) + n.hh * s : n.hh * s;
+      let r = n.r * s; let cy = o.mode === 'floating' ? pv(o, 'height', OBJECT_PARAMS) + n.hh * s : n.hh * s;
+      if (arrayOn(o)) {
+        let ext = 0, top = 0; for (const L of arrayLayout(o)) { ext = Math.max(ext, Math.hypot(L.x, L.z)); top = Math.max(top, L.y); }
+        r += Math.hypot(ext, top / 2); cy += top / 2;
+      }
       const c = new Vector3(pv(o, 'x', OBJECT_PARAMS), cy, pv(o, 'z', OBJECT_PARAMS));
       min = Vector3.Minimize(min, c.subtract(new Vector3(r, r, r)));
       max = Vector3.Maximize(max, c.add(new Vector3(r, r, r))); any = true;
@@ -200,7 +246,11 @@ export class Objects {
     const dur = project.duration;
     for (const o of project.objects) {
       const n = this.nodes.get(o.id); if (!n || !n.ready) continue;
-      const mo = evalMotion(o, t, dur);
+      if (arrayOn(o)) { this.evaluateArray(o, n, t, dur); continue; }
+      if (n.arrayCount) this.clearArray(n);
+      const stagger = n.letters && n.letters.length > 1 ? (o.stagger ?? 0.06) : 0;
+      const mo = stagger > 0 ? evalMotion({ ...o, motion: { ...o.motion, in: { type: 'none' }, out: { type: 'none' }, loop: { type: 'none' } } }, t, dur) : evalMotion(o, t, dur);
+      if (stagger > 0) this.letterMotion(o, n, t, dur, stagger);
       n.root.setEnabled(mo.visible);
       if (!mo.visible) continue;
       const P = (k) => pv(o, k, OBJECT_PARAMS, t);
@@ -224,7 +274,7 @@ export class Objects {
       const minY = n.root.getHierarchyBoundingVectors(true).min.y;
       if (!floating) n.root.position.y += (0 + mo.dy) - minY; // sit on the floor (+ bounce/drop offsets)
       else if (minY < 0.02) n.root.position.y += 0.02 - minY;
-      for (const m of n.meshes) m.visibility = mo.alpha;
+      if (!stagger) for (const m of n.meshes) m.visibility = mo.alpha;
       if (n.mat) {
         const mat = o.material;
         n.mat.roughness = pv(mat, 'rough', MATERIAL_PARAMS, t);
@@ -232,6 +282,83 @@ export class Objects {
         n.mat.emissiveColor = n.baseColor.scale(glow * (mat.preset === 'neon' || mat.preset === 'wire' ? 2.5 : 1.2));
       }
     }
+  }
+
+  clearArray(n) {
+    for (const m of n.meshes) { m.thinInstanceSetBuffer('matrix', null); m.alwaysSelectAsActiveMesh = false; }
+    n.arrayCount = 0;
+  }
+
+  // Each copy gets its own motion (delayed per copy) and its own floor guardrail.
+  evaluateArray(o, n, t, dur) {
+    const A = o.array, lay = arrayLayout(o, t), N = lay.length;
+    const P = (k) => pv(o, k, OBJECT_PARAMS, t);
+    n.root.setEnabled(true);
+    n.root.position.setAll(0); n.root.rotation.setAll(0); n.root.scaling.setAll(1);
+    n.root.computeWorldMatrix(true);
+    if (n.arrayCount !== N) {
+      for (const m of n.meshes) {
+        m.computeWorldMatrix(true);
+        m._nvLocal = m.getWorldMatrix().clone(); m._nvInv = m._nvLocal.clone().invert();
+        m._nvBuf = new Float32Array(16 * N);
+        m.thinInstanceSetBuffer('matrix', m._nvBuf, 16, false);
+        m.alwaysSelectAsActiveMesh = true; m.thinInstanceEnablePicking = true;
+      }
+      n.arrayCount = N;
+    }
+    const floating = o.mode === 'floating';
+    const bx = P('x'), bz = P('z'), size = P('size'), turn = P('turn') * D2R;
+    const W = new Matrix(), T = new Matrix(), q = new Quaternion(), sc = new Vector3(), tr = new Vector3();
+    const overall = evalMotion(o, t, dur);
+    for (let i = 0; i < N; i++) {
+      const L = lay[i];
+      const mo = evalMotion(o, t - i * (A.delay ?? 0.05), dur);
+      const s = size * L.size * mo.s;
+      let rx = mo.rx, ry = turn + L.turn + mo.ry + (A.type === 'ring' || A.type === 'spiral' ? L.face : 0), rz = mo.rz;
+      let y;
+      if (floating) {
+        const period = Math.max(0.05, (o.bobRate * 60) / audio.bpm), ph = (t / period) * Math.PI * 2 + i * 0.7;
+        ry += P('spin') * D2R * t; const tilt = P('tilt') * D2R;
+        rx += tilt * Math.sin(ph * 0.5 + L.tumble[0]); rz += tilt * Math.sin(ph * 0.5 + L.tumble[1]);
+        y = P('height') + n.hh * s * mo.sy + L.y + P('bob') * 0.5 * Math.sin(ph) + mo.dy;
+        y = Math.max(y, n.r * s + 0.02); // guardrail: whole copy stays above the floor
+      } else {
+        y = n.hh * s * mo.sy + Math.max(0, mo.dy); // sits on the floor (lifted by bounce/drop)
+        // tilted copies: lift by the extra reach of the tilt
+        y += Math.min(n.r - n.hh, n.r * Math.max(Math.abs(Math.sin(rx)), Math.abs(Math.sin(rz)))) * s;
+      }
+      sc.set(s * mo.sx, s * mo.sy, s * mo.sz);
+      Quaternion.FromEulerAnglesToRef(rx, ry, rz, q);
+      // offsets rotate with the object's Turn so the whole arrangement turns
+      const ox = L.x * Math.cos(turn) + L.z * Math.sin(turn), oz = -L.x * Math.sin(turn) + L.z * Math.cos(turn);
+      tr.set(bx + ox + mo.dx, y, bz + oz + mo.dz);
+      Matrix.ComposeToRef(mo.visible ? sc : sc.setAll(0), q, tr, W);
+      for (const m of n.meshes) {
+        m._nvLocal.multiplyToRef(W, T); T.multiplyToRef(m._nvInv, T);
+        T.copyToArray(m._nvBuf, i * 16);
+      }
+    }
+    for (const m of n.meshes) { m.thinInstanceBufferUpdated('matrix'); m.visibility = overall.alpha; }
+    if (n.mat) {
+      const mat = o.material;
+      n.mat.roughness = pv(mat, 'rough', MATERIAL_PARAMS, t);
+      const glow = pv(mat, 'glow', MATERIAL_PARAMS, t);
+      n.mat.emissiveColor = n.baseColor.scale(glow * (mat.preset === 'neon' || mat.preset === 'wire' ? 2.5 : 1.2));
+    }
+  }
+
+  // Per-letter In / Loop / Out with a delay between letters (like After Effects text animators).
+  letterMotion(o, n, t, dur, stagger) {
+    n.letters.forEach((L, i) => {
+      const m = evalMotion(o, t - i * stagger, dur);
+      // keep letters visible after the whole word has started (the word's own start/end still applies)
+      L.node.setEnabled(m.visible);
+      if (!m.visible) return;
+      L.node.position.set(L.rest.x + m.dx * 0.3, L.rest.y + m.dy * 0.5, L.rest.z + m.dz * 0.3);
+      L.node.rotation.set(m.rx, m.ry, m.rz);
+      L.node.scaling.set(m.s * m.sx, m.s * m.sy, m.s * m.sz);
+      L.mesh.visibility = m.alpha;
+    });
   }
 
   setHighlight(id, on = true) {

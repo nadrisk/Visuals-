@@ -1,15 +1,19 @@
 // The six tabs. Each render function rebuilds its panel from project state.
 import { el, slider, select, seg, color, toggle, button, card, h3, hint, row, fileButton } from './controls.js';
 import { state, commit, newObject, newLight, newShot, uid, MATERIAL_PRESETS, SHAPES, LIGHT_SETUPS, ENV_PRESETS, presetValues } from '../core/state.js';
-import { OBJECT_PARAMS, MATERIAL_PARAMS, LIGHT_PARAMS, WORLD_PARAMS, SHOT_COMMON, SHOT_TYPES } from '../core/params.js';
+import { ARRAY_TYPES, ARRAY_PARAMS, SHAPE_PARAMS, OBJECT_PARAMS, MATERIAL_PARAMS, LIGHT_PARAMS, WORLD_PARAMS, SHOT_COMMON, SHOT_TYPES } from '../core/params.js';
 import { IN_TYPES, OUT_TYPES, LOOP_TYPES, LOOP_PARAMS } from '../scene/motion.js';
 import { STROBES, LIGHT_TYPES } from '../scene/lights.js';
 import { EASE_OPTIONS } from '../core/ease.js';
-import { audio, loadSong, clearSong, FEATURE_RATE } from '../core/audio.js';
+import { audio, loadSong, clearSong, FEATURE_RATE, detectTempo, addStem, clearStems, setMidi } from '../core/audio.js';
+import { parseMidi } from '../core/midi.js';
 import { assetSet, assetDel } from '../core/store.js';
 import { RESOLUTIONS, FPS, plan } from '../export/exporter.js';
 import { QUALITY } from '../scene/stage.js';
 import { unzipSync } from 'fflate';
+import { FX_PARAMS, FX_PRESETS, MIRRORS } from '../scene/fx.js';
+import { FONTS } from '../scene/extrude.js';
+import { defaults } from '../core/params.js';
 
 const P = () => state.project;
 const selObj = () => P().objects.find((o) => o.id === state.sel) || null;
@@ -93,11 +97,43 @@ export function objectsPanel(ctx) {
     el('div', { class: 'btns' },
       button('+ Add shape', () => { const n = newObject('primitive', { shape, name: SHAPES[shape] }); n.x = (Math.random() - 0.5) * 3; n.z = (Math.random() - 0.5) * 2; p.objects.push(n); state.sel = n.id; commit(); ctx.reload(); }, 'primary'),
       fileButton('Import model / image', '.obj,.mtl,.glb,.gltf,.stl,.zip,.png,.jpg,.jpeg,.webp,image/*,model/*', true, (f) => importFiles(ctx, f).catch((e) => ctx.toast(e.message)))),
-    hint('Models: GLB is easiest. For OBJ, select the .obj, .mtl and texture files together (or a .zip). Images become standing cards.'),
+    el('div', { class: 'btns' },
+      button('+ 3D text', () => {
+        const n = newObject('text', { name: 'Text', text: 'NADRISK', font: 'anton', depth: 0.25, spacing: 0.04, stagger: 0.06 });
+        n.material = { ...n.material, preset: 'plastic', ...presetValues(MATERIAL_PRESETS.plastic), color: '#f4f4f8' };
+        n.motion.in = { type: 'drop', dur: 0.9, ease: 'bounce' };
+        p.objects.push(n); state.sel = n.id; commit(); ctx.reload();
+      }),
+      fileButton('Extrude PNG / SVG', 'image/png,image/svg+xml,.png,.svg', true, async (files) => {
+        for (const f of files) {
+          const id = uid('a'); await assetSet(id, { name: f.name, files: [{ name: f.name, blob: f }] });
+          const n = newObject('extrude', { asset: id, name: f.name.replace(/\.[^.]+$/, ''), depth: 0.15 });
+          n.material = { ...n.material, preset: 'plastic', color: '#ffffff', tex: id };
+          n.mode = 'floating'; n.height = 0.4; n.spin = 25; n.tilt = 4;
+          p.objects.push(n); state.sel = n.id;
+        }
+        commit(); ctx.reload();
+      })),
+    hint('Models: GLB is easiest. For OBJ, select the .obj, .mtl and texture files together (or a .zip). Plain images become standing cards; "Extrude" turns a transparent PNG or SVG (logo, artwork) into a 3D shape.'),
   ));
   if (!o) { out.push(el('div', { class: 'empty' }, 'Tap an object in the view or a chip above to edit it.')); return out; }
   const nameIn = el('input', { type: 'text', value: o.name });
   nameIn.addEventListener('change', () => { o.name = nameIn.value || 'Object'; commit(); ctx.refreshPanel(); });
+  if (o.kind === 'text') {
+    const ta = el('textarea', { rows: 2, style: 'width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:16px' });
+    ta.value = o.text;
+    ta.addEventListener('change', () => { o.text = ta.value.slice(0, 200) || ' '; commit(); ctx.sync(); });
+    out.push(h3('Text'), card(ta, hint('New line = new line of text. Applies when you tap outside the box.'),
+      select('Font', o.font, [...Object.entries(FONTS).map(([k, v]) => [k, v.label]), ...(o.fontAsset ? [['custom', 'My font']] : [])], (v) => { o.font = v; commit(); ctx.sync(); }),
+      fileButton('Upload a font (TTF / OTF / WOFF)', '.ttf,.otf,.woff,font/*', false, async ([f]) => {
+        const id = uid('a'); await assetSet(id, { name: f.name, files: [{ name: f.name, blob: f }] });
+        o.fontAsset = id; o.font = 'custom'; commit(); ctx.sync(); ctx.refreshPanel();
+      }),
+      slider(o, 'depth', SHAPE_PARAMS, { onChange: () => ctx.sync() }), slider(o, 'spacing', SHAPE_PARAMS, { onChange: () => ctx.sync() }),
+      slider(o, 'stagger', SHAPE_PARAMS), hint('Letter delay makes In / Loop / Out animations ripple through the letters one by one.')));
+  }
+  if (o.kind === 'extrude') out.push(h3('Extruded image'), card(slider(o, 'depth', SHAPE_PARAMS, { onChange: () => ctx.sync() }),
+    hint('The front shows your image; the sides take the colors of its edges. Material color tints it.')));
   out.push(h3('Placement'), card(
     row('Name', nameIn),
     seg('Mode', o.mode, [['grounded', 'On the floor'], ['floating', 'Floating']], (v) => { o.mode = v; commit(); ctx.refreshPanel(); }),
@@ -105,6 +141,17 @@ export function objectsPanel(ctx) {
     floorPad(ctx, o),
     slider(o, 'turn', OBJECT_PARAMS), slider(o, 'size', OBJECT_PARAMS),
     ...(o.mode === 'floating' ? ['height', 'bob', 'bobRate', 'tilt', 'spin'].map((k) => slider(o, k, OBJECT_PARAMS)) : []),
+  ));
+  o.array = o.array || { type: 'none', seed: 1, count: 12, spacing: 1.3, randTurn: 0, randSize: 0, delay: 0.05, mods: {} };
+  const A = o.array;
+  out.push(h3('Copies'), card(
+    select('Arrange', A.type, ARRAY_TYPES, (v) => { A.type = v; commit(); ctx.refreshPanel(); }),
+    ...(A.type !== 'none' ? [
+      slider(A, 'count', ARRAY_PARAMS), slider(A, 'spacing', ARRAY_PARAMS), slider(A, 'randTurn', ARRAY_PARAMS), slider(A, 'randSize', ARRAY_PARAMS),
+      slider(A, 'delay', ARRAY_PARAMS), hint('Delay makes the In / Loop / Out animations ripple through the copies.'),
+      el('div', { class: 'btns' }, button('Shuffle randomness', () => { A.seed = (A.seed || 1) + 1; commit(); })),
+      A.type === 'cloud' && o.mode !== 'floating' ? hint('Tip: switch the object to Floating for a 3D cloud.') : null,
+    ] : [hint('Make many copies of this object at once: lines, grids, rings, spirals, scatters. Copies are cheap — hundreds run fine on iPhone.')]),
   ));
   out.push(el('div', { class: 'btns' },
     button('Duplicate', () => { const c = structuredClone(o); c.id = uid('o'); c.name = o.name + ' copy'; c.x = Math.min(5, o.x + 1); p.objects.push(c); state.sel = c.id; commit(); ctx.reload(); }),
@@ -199,7 +246,15 @@ export function motionPanel(ctx) {
 // ---------------- CAMERA ----------------
 export function cameraPanel(ctx) {
   const p = P(), out = [];
-  out.push(h3('Shot list'), hint('Shots play one after another. Cameras are locked: they always frame the scene and stay above the floor.'));
+  out.push(h3('Switching'), card(
+    seg('Mode', p.camMode, [['sequence', 'By shot length'], ['beat', 'Cut on the beat']], (v) => { p.camMode = v; commit(); ctx.refreshPanel(); }),
+    ...(p.camMode === 'beat' ? [
+      select('Cut every', p.cutEvery, [[1, '1 beat'], [2, '2 beats'], [4, '1 bar'], [8, '2 bars'], [16, '4 bars']], (v) => { p.cutEvery = parseFloat(v); commit(); }),
+      seg('Order', p.cutOrder, [['order', 'In order'], ['random', 'Shuffle']], (v) => { p.cutOrder = v; commit(); }),
+      hint('Cuts follow the tempo from the Audio tab. Shot lengths are ignored in this mode.'),
+    ] : []),
+  ));
+  out.push(h3('Shot list'), hint('Cameras are locked: they always frame the scene and stay above the floor.'));
   let acc = 0;
   p.shots.forEach((s, i) => {
     const T = SHOT_TYPES[s.type]; const start = acc; acc += s.dur;
@@ -215,7 +270,7 @@ export function cameraPanel(ctx) {
       hint(T.desc),
     ];
     if (s.type === 'focus') kids.push(select('Focus on', s.target || '', [['', 'Pick an object…'], ...p.objects.map((o) => [o.id, o.name])], (v) => { s.target = v || null; commit(); }));
-    kids.push(slider(s, 'dur', SHOT_COMMON));
+    if (p.camMode !== 'beat') kids.push(slider(s, 'dur', SHOT_COMMON));
     kids.push(seg('Lens', s.lens, [['wide', 'Wide'], ['normal', 'Normal'], ['tele', 'Tele']], (v) => { s.lens = v; commit(); }));
     for (const k in T.params) {
       const d = T.params[k];
@@ -224,6 +279,7 @@ export function cameraPanel(ctx) {
     }
     if (['orbit', 'worm', 'bird', 'slide'].includes(s.type)) kids.push(slider(s, 'frame', SHOT_COMMON));
     kids.push(slider(s, 'shake', SHOT_COMMON));
+    kids.push(slider(s, 'punch', SHOT_COMMON));
     kids.push(select('Easing', s.ease, EASE_OPTIONS, (v) => { s.ease = v; commit(); }));
     out.push(card(...kids));
   });
@@ -266,20 +322,29 @@ export function audioPanel(ctx) {
           const dur = await loadSong(f, f.name);
           await assetSet('song', { name: f.name, files: [{ name: f.name, blob: f }] });
           a.songAsset = 'song'; a.songName = f.name; p.duration = Math.round(dur * 10) / 10; p.export.to = 0;
-          commit(); ctx.toast('Song ready'); ctx.refreshPanel(); ctx.updateTransport();
+          const tm = detectTempo(); if (tm) { a.bpm = tm.bpm; a.offset = tm.offset; audio.bpm = tm.bpm; audio.offset = tm.offset; }
+          commit(); ctx.toast(tm ? `Song ready · ${tm.bpm} BPM` : 'Song ready'); ctx.refreshPanel(); ctx.updateTransport();
         } catch (e) { ctx.toast('Could not read that audio file'); }
       }, 'primary'),
       audio.buffer ? button('Remove', async () => { clearSong(); a.songAsset = null; a.songName = ''; await assetDel('song'); commit(); ctx.refreshPanel(); }, 'danger') : null),
   ));
-  const bpm = el('input', { type: 'number', min: 40, max: 220, step: 0.1, value: a.bpm });
-  bpm.addEventListener('change', () => { a.bpm = Math.min(220, Math.max(40, parseFloat(bpm.value) || 120)); bpm.value = a.bpm; audio.bpm = a.bpm; commit(); });
+  const bpm = el('input', { type: 'number', min: 40, max: 240, step: 0.1, value: a.bpm });
+  const setBpm = (v) => { a.bpm = Math.min(240, Math.max(40, Math.round(v * 10) / 10)); bpm.value = a.bpm; audio.bpm = a.bpm; commit(); };
+  bpm.addEventListener('change', () => setBpm(parseFloat(bpm.value) || 120));
   let taps = [];
   const tap = button('Tap', () => {
     const now = performance.now(); taps = taps.filter((x) => now - x < 2500); taps.push(now);
-    if (taps.length >= 3) { const d = (taps[taps.length - 1] - taps[0]) / (taps.length - 1); a.bpm = Math.round(60000 / d * 10) / 10; bpm.value = a.bpm; audio.bpm = a.bpm; commit(); }
+    if (taps.length >= 3) setBpm(60000 / ((taps[taps.length - 1] - taps[0]) / (taps.length - 1)));
   });
   const DURS = { duration: { label: 'Project length', min: 1, max: 600, step: 0.5, def: 10, unit: 's' } };
-  out.push(h3('Tempo & length'), card(row('BPM', bpm, tap), hint('Tap the Tap button along with the beat to set the tempo.'),
+  const OFF = { offset: { label: 'First beat at', min: 0, max: 2, step: 0.005, def: 0, unit: 's' } };
+  out.push(h3('Tempo & length'), card(row('BPM', bpm, tap),
+    el('div', { class: 'btns' },
+      audio.features ? button('Detect from song', () => { const tm = detectTempo(); if (tm) { a.offset = tm.offset; audio.offset = tm.offset; setBpm(tm.bpm); ctx.refreshPanel(); ctx.toast(tm.bpm + ' BPM'); } }) : null,
+      button('×2', () => { setBpm(a.bpm * 2); }, 'small'), button('÷2', () => { setBpm(a.bpm / 2); }, 'small')),
+    hint('Detected automatically when you load a song. If it is half or double your real tempo, use ×2 / ÷2. Or tap along with the beat.'),
+    slider(a, 'offset', OFF, { onInput: () => { audio.offset = a.offset; } }),
+    hint('Shifts the beat grid so strobes, LFOs and camera cuts land exactly on the kick.'),
     slider(p, 'duration', DURS, { onChange: () => ctx.updateTransport() })));
   const RATES = [[0.25, '1/16'], [0.5, '1/8'], [1, '1 beat'], [2, '2 beats'], [4, '1 bar'], [8, '2 bars'], [16, '4 bars']];
   const SHAPES_L = [['sine', 'Smooth (sine)'], ['tri', 'Triangle'], ['saw', 'Ramp (saw)'], ['square', 'On / off'], ['random', 'Random steps']];
@@ -289,6 +354,37 @@ export function audioPanel(ctx) {
       select('Shape', a[k].shape, SHAPES_L, (v) => { a[k].shape = v; commit(); }),
     ));
   }
+  // Stems
+  out.push(h3('Stems'), card(
+    ...(a.stems || []).map((st, i) => el('div', { class: 'shot' }, el('span', { class: 'grow' }, `${i + 1}. ${st.name}`),
+      button('✕', async () => { a.stems.splice(i, 1); await assetDel(st.asset); await ctx.reloadStems(); commit(); ctx.refreshPanel(); }, 'small danger'))),
+    hint('Add separate drums / bass / synth files (same length as the song). Each one becomes its own "level" and "hits" source for the ∿ buttons. Playback still uses the full song.'),
+    (a.stems || []).length < 6 ? fileButton('+ Add stem', 'audio/*,.mp3,.wav,.m4a,.aac,.flac', true, async (files) => {
+      ctx.toast('Analyzing stem…');
+      for (const f of files) {
+        const id = uid('a'); await assetSet(id, { name: f.name, files: [{ name: f.name, blob: f }] });
+        a.stems = a.stems || []; a.stems.push({ asset: id, name: f.name.replace(/\.[^.]+$/, '') });
+      }
+      try { await ctx.reloadStems(); ctx.toast('Stems ready'); } catch { ctx.toast('Could not read a stem file'); }
+      commit(); ctx.refreshPanel();
+    }) : null,
+  ));
+  // MIDI
+  const MOFF = { midiOffset: { label: 'MIDI starts at', min: -10, max: 30, step: 0.01, def: 0, unit: 's' } };
+  out.push(h3('MIDI'), card(
+    el('div', { class: 'row' }, el('b', {}, a.midiName || 'No MIDI file')),
+    hint('Export the MIDI of your drop / drums from your DAW. Each note becomes a hit you can connect to anything.'),
+    el('div', { class: 'btns' },
+      fileButton(a.midiAsset ? 'Replace MIDI' : 'Load MIDI file', '.mid,.midi,audio/midi', false, async ([f]) => {
+        try {
+          const m = parseMidi(await f.arrayBuffer());
+          await assetSet('midi', { name: f.name, files: [{ name: f.name, blob: f }] });
+          a.midiAsset = 'midi'; a.midiName = `${f.name} (${m.notes.length} notes)`; setMidi(m); commit(); ctx.refreshPanel();
+        } catch (e) { ctx.toast(e.message || 'Could not read MIDI'); }
+      }),
+      a.midiAsset ? button('Remove', async () => { a.midiAsset = null; a.midiName = ''; setMidi(null); await assetDel('midi'); commit(); ctx.refreshPanel(); }, 'danger') : null),
+    a.midiAsset ? slider(a, 'midiOffset', MOFF, { onInput: () => { audio.midiOffset = a.midiOffset; } }) : null,
+  ));
   // Connections list
   const conns = [];
   const scan = (holder, where) => { for (const key in holder.mods || {}) conns.push({ holder, key, where, m: holder.mods[key] }); };
@@ -329,3 +425,29 @@ export function exportPanel(ctx) {
 }
 
 export function fmtDur(s) { if (s < 60) return Math.ceil(s) + ' s'; const m = Math.floor(s / 60); return `${m} min ${Math.round(s - m * 60)} s`; }
+
+// ---------------- FX ----------------
+export function fxPanel(ctx) {
+  const p = P(), f = p.fx, out = [];
+  const S = (k) => slider(f, k, FX_PARAMS);
+  out.push(h3('Effect presets'), card(
+    select('Preset', f.preset, Object.entries(FX_PRESETS).map(([k, v]) => [k, v.label]), (v) => {
+      const pr = FX_PRESETS[v];
+      Object.assign(f, defaults(FX_PARAMS), { mirror: '0' }, structuredClone(pr.v));
+      f.mods = structuredClone(pr.mods || {}); f.preset = v; commit(); ctx.refreshPanel();
+    }),
+    hint('Presets are a starting point: every slider below can be changed, and the ∿ button connects it to the music.'),
+  ));
+  out.push(h3('Feedback'), card(S('trails'), hint('Trails leave an echo of bright things as they move (like AE Echo).')));
+  out.push(h3('Distort'), card(
+    S('kaleido'), f.kaleido >= 2 ? S('kSpin') : null,
+    select('Mirror', f.mirror || '0', MIRRORS, (v) => { f.mirror = v; commit(); }),
+    S('warp'), f.warp > 0 ? S('warpFreq') : null, S('zoomBlur'), S('pixelate'),
+  ));
+  out.push(h3('Glitch'), card(S('rgbSplit'), S('glitch'), S('scanlines'), S('grain')));
+  out.push(h3('Color'), card(S('hue'), S('gradMap'),
+    ...(f.gradMap > 0 || (f.mods && f.mods.gradMap) ? [color(f, 'g0', 'Shadows'), color(f, 'g1', 'Mids'), color(f, 'g2', 'Highlights')] : []),
+    S('posterize'), S('invert'),
+    hint('Bloom, glow, exposure and vignette are in the Look tab.')));
+  return out;
+}

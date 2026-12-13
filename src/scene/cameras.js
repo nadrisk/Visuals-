@@ -3,6 +3,9 @@
 import { Vector3 } from '@babylonjs/core';
 import { pv, SHOT_COMMON, SHOT_TYPES, LENSES } from '../core/params.js';
 import { ease, noise1 } from '../core/ease.js';
+import { beatIndex, beatCellStart, modSource, audio } from '../core/audio.js';
+
+const hash = (k) => { const x = Math.sin(k * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 
 const D2R = Math.PI / 180;
 
@@ -21,14 +24,29 @@ function sph(C, d, azDeg, elDeg) {
   return new Vector3(C.x + d * Math.cos(e) * Math.sin(a), C.y + d * Math.sin(e), C.z - d * Math.cos(e) * Math.cos(a));
 }
 
+// Beat-cut mode: switch shot every N beats (in order or shuffled); each cut restarts its move.
+export function shotAtBeat(project, t) {
+  const n = project.shots.length; if (!n) return null;
+  const k = beatIndex(t, project.cutEvery);
+  let index = ((k % n) + n) % n;
+  if (project.cutOrder === 'random' && n > 1) {
+    index = Math.floor(hash(k) * n);
+    if (index === Math.floor(hash(k - 1) * n)) index = (index + 1) % n;
+  }
+  const start = beatCellStart(t, project.cutEvery);
+  const len = (60 / audio.bpm) * project.cutEvery;
+  return { shot: project.shots[index], index, lt: t - start, start, len };
+}
+
 export function evalCamera(project, t, bounds, liveSphere, aspect) {
-  const cur = shotAt(project.shots, t);
+  const cur = project.camMode === 'beat' ? shotAtBeat(project, t) : shotAt(project.shots, t);
   const { C, R } = bounds;
   if (!cur) return { pos: new Vector3(0, 2, -8), target: C, fov: 45 * D2R };
   const s = cur.shot, lt = cur.lt;
   const P = (k) => pv(s, k, SHOT_TYPES[s.type].params[k] ? SHOT_TYPES[s.type].params : SHOT_COMMON, t);
-  const p = ease(s.ease, Math.min(1, lt / s.dur));
-  const vfov = (LENSES[s.lens] || 45) * D2R;
+  const p = ease(s.ease, Math.min(1, lt / (cur.len || s.dur)));
+  const punch = pv(s, 'punch', SHOT_COMMON, t);
+  const vfov = (LENSES[s.lens] || 45) * D2R * (1 - 0.22 * punch * modSource('kick', t));
   const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
   const fit = (r) => r / Math.sin(Math.min(vfov, hfov) / 2);
   const frame = P('frame');

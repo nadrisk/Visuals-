@@ -1,6 +1,7 @@
 // Project state: plain JSON, autosaved; undo/redo by snapshots.
-import { OBJECT_PARAMS, MATERIAL_PARAMS, LIGHT_PARAMS, WORLD_PARAMS, SHOT_COMMON, SHOT_TYPES, defaults } from './params.js';
+import { ARRAY_PARAMS, OBJECT_PARAMS, MATERIAL_PARAMS, LIGHT_PARAMS, WORLD_PARAMS, SHOT_COMMON, SHOT_TYPES, defaults } from './params.js';
 import { kvSet } from './store.js';
+import { FX_PARAMS } from '../scene/fx.js';
 
 let idc = Date.now() % 100000;
 export const uid = (p) => `${p}${(idc++).toString(36)}`;
@@ -39,6 +40,7 @@ export function newObject(kind, extra = {}) {
       loop: { type: 'none', amount: 0.5, rate: 4, mods: {} },
       out: { type: 'none', dur: 0.6, ease: 'easeIn' },
     },
+    array: { type: 'none', seed: 1, ...defaults(ARRAY_PARAMS), mods: {} },
     mods: {}, ...extra,
   };
   return o;
@@ -87,10 +89,11 @@ export const ENV_PRESETS = {
 
 export function newProject() {
   const p = {
-    version: 1, duration: 10, aspect: '16:9',
+    version: 1, duration: 10, aspect: '16:9', camMode: 'sequence', cutEvery: 4, cutOrder: 'order',
     world: { floor: 'glossy', bg: 'gradient', env: 'neon', ...defaults(WORLD_PARAMS), mods: {} },
     objects: [], lights: [], shots: [newShot('orbit')],
-    audio: { bpm: 120, lfo1: { rate: 1, shape: 'sine' }, lfo2: { rate: 4, shape: 'saw' }, songAsset: null, songName: '' },
+    fx: { preset: 'clean', mirror: '0', ...defaults(FX_PARAMS), mods: {} },
+    audio: { bpm: 120, offset: 0, lfo1: { rate: 1, shape: 'sine' }, lfo2: { rate: 4, shape: 'saw' }, songAsset: null, songName: '', stems: [], midiAsset: null, midiName: '', midiOffset: 0 },
     export: { res: 720, fps: 30, quality: 'standard', from: 0, to: 0, audio: true, flashSafe: true },
   };
   p.world.bgTop = '#1b1030'; p.world.bgBottom = '#040409';

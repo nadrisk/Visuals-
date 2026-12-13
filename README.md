@@ -25,6 +25,25 @@ A simple 3D motion tool for music visuals. It runs in the browser on iPhone and 
   - Draft, Standard or High quality.
   - A time estimate before rendering, and a flash-safe strobe limit.
 
+## Phase 2
+- **Tempo:**
+  - Automatic BPM and first-beat detection when you load a song, with ×2 / ÷2 and a beat-grid offset.
+  - **Stems:** each stem file becomes its own level and hits sources.
+  - **MIDI files:** any note, velocity, low notes or high notes become sources.
+- **Camera:** cuts on the beat (every 1 beat to 4 bars, in order or shuffled), and a kick zoom punch.
+- **FX tab:**
+  - **Effects:** trails (echo), RGB split, glitch blocks, kaleidoscope, mirror, warp, zoom blur, pixelate, hue shift, gradient map, posterize, invert, scanlines and grain. Every effect can be driven by audio.
+  - **Presets:** Dreamy, Dubstep glitch, Kaleido trip, VHS, Duotone, Acid melt and 8-bit.
+- **3D text:**
+  - 5 bundled fonts, or upload your own (TTF / OTF / WOFF).
+  - Thickness and letter-spacing controls.
+  - Letter-by-letter In / Loop / Out.
+- **Extrude PNG / SVG:** a transparent logo or artwork becomes a 3D shape, with the image on the front.
+- **Copies (instancing):** line, grid, ring, spiral, scatter or floating cloud, up to 300 copies.
+  - Random turn and size.
+  - A delay per copy, so animations ripple through.
+  - Floor guardrails still apply to every copy.
+
 Projects and imported files save automatically on the device (IndexedDB).
 
 ## Develop

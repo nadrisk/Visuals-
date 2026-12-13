@@ -30,9 +30,9 @@ button, select, input { font: inherit; color: inherit; }
 #time-label { font-variant-numeric: tabular-nums; color: var(--dim); min-width: 92px; text-align: right; font-size: 12px; }
 #panel { grid-area: panel; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 10px 12px 24px;
   background: var(--panel); }
-#tabs { grid-area: tabs; display: grid; grid-template-columns: repeat(6, 1fr);
+#tabs { grid-area: tabs; display: grid; grid-template-columns: repeat(7, 1fr);
   border-top: 1px solid var(--line); background: var(--bg); padding-bottom: var(--safe-b); }
-#tabs button { background: none; border: 0; color: var(--dim); padding: 7px 0 8px; font-size: 11px;
+#tabs button { background: none; border: 0; color: var(--dim); padding: 7px 0 8px; font-size: 10.5px; min-width: 0;
   display: flex; flex-direction: column; align-items: center; gap: 2px; }
 #tabs button i { font-style: normal; font-size: 17px; }
 #tabs button.active { color: var(--text); }

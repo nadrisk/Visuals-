@@ -36,6 +36,24 @@ export const OBJECT_PARAMS = {
   spin: { label: 'Spin speed', min: -180, max: 180, step: 1, def: 20, unit: '°/s', mod: true },
 };
 
+export const SHAPE_PARAMS = {
+  depth: { label: 'Thickness', min: 0.02, max: 1, step: 0.01, def: 0.25, mod: false },
+  spacing: { label: 'Letter spacing', min: -0.2, max: 0.6, step: 0.01, def: 0.04, mod: false },
+  stagger: { label: 'Letter delay', min: 0, max: 0.4, step: 0.01, def: 0.06, unit: 's', mod: false },
+};
+
+export const ARRAY_TYPES = [
+  ['none', 'None (single object)'], ['line', 'Line'], ['grid', 'Grid'], ['ring', 'Ring'], ['spiral', 'Spiral'],
+  ['scatter', 'Scatter on floor'], ['cloud', 'Floating cloud'],
+];
+export const ARRAY_PARAMS = {
+  count: { label: 'Copies', min: 2, max: 300, step: 1, def: 12, mod: false },
+  spacing: { label: 'Spacing', min: 0.3, max: 4, step: 0.01, def: 1.3, mod: true },
+  randTurn: { label: 'Random turn', min: 0, max: 1, step: 0.01, def: 0, mod: false },
+  randSize: { label: 'Random size', min: 0, max: 1, step: 0.01, def: 0, mod: false },
+  delay: { label: 'Delay per copy', min: 0, max: 0.5, step: 0.005, def: 0.05, unit: 's', mod: false },
+};
+
 export const MATERIAL_PARAMS = {
   color: { label: 'Color', type: 'color', def: '#d9d9e6' },
   rough: { label: 'Roughness', min: 0, max: 1, step: 0.01, def: 0.3, mod: true },
@@ -69,6 +87,7 @@ export const SHOT_COMMON = {
   dur: { label: 'Length', min: 0.5, max: 60, step: 0.5, def: 4, unit: 's', mod: false },
   shake: { label: 'Shake', min: 0, max: 1, step: 0.01, def: 0, mod: true },
   frame: { label: 'Framing', min: 0.7, max: 2.5, step: 0.01, def: 0.95, mod: true },
+  punch: { label: 'Kick zoom punch', min: 0, max: 1, step: 0.01, def: 0, mod: true },
 };
 
 export const SHOT_TYPES = {
