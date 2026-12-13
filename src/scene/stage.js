@@ -111,10 +111,18 @@ export class Stage {
     const grad = g.createLinearGradient(0, 0, 0, H);
     grad.addColorStop(0, spec.top); grad.addColorStop(0.5, spec.mid); grad.addColorStop(1, spec.bot);
     g.fillStyle = grad; g.fillRect(0, 0, W, H);
+    // darker ground half: glossy surfaces get a clear light-above / dark-below split
+    const low = g.createLinearGradient(0, H * 0.5, 0, H);
+    low.addColorStop(0, 'rgba(0,0,0,0.25)'); low.addColorStop(1, 'rgba(0,0,0,0.75)');
+    g.fillStyle = low; g.fillRect(0, H * 0.5, W, H * 0.5);
+    // crisp softboxes: sharp reflections on shiny surfaces, none on matte ones
     for (const [col, x, y, w, h] of spec.panels) {
-      g.shadowColor = col; g.shadowBlur = 40; g.fillStyle = col;
+      g.shadowColor = col; g.shadowBlur = 14; g.fillStyle = col;
       g.fillRect(x * W, y * H, w * W, h * H);
     }
+    // a thin horizon strip, the classic product-shot line across chrome and glass
+    g.shadowColor = '#fff'; g.shadowBlur = 8; g.fillStyle = 'rgba(255,255,255,0.45)';
+    g.fillRect(0, H * 0.49, W, H * 0.01);
     const old = this.env;
     const env = new EquiRectangularCubeTexture(c.toDataURL('image/png'), this.scene, 256, false, true, () => {
       env.lodGenerationScale = 0.8;

@@ -32,29 +32,38 @@ export function makeMaterial(name, preset, scene) {
   const m = new PBRMaterial(name, scene);
   m.metallic = 0;
   switch (preset) {
+    // no reflections at all: flat, chalky
+    case 'matte': m.metallicF0Factor = 0; m.environmentIntensity = 0.55; break;
+    case 'rubber': m.metallicF0Factor = 0.3; m.environmentIntensity = 0.4; m.sheen.isEnabled = true; m.sheen.intensity = 0.45; m.sheen.roughness = 0.8; break;
     case 'chrome': m.metallic = 1; break;
-    case 'brushed': m.metallic = 1; m.anisotropy.isEnabled = true; m.anisotropy.intensity = 0.9; break;
+    // wet plastic: a mirror-sharp coat over a slightly softer body
+    case 'gloss': m.metallicF0Factor = 1.5; m.clearCoat.isEnabled = true; m.clearCoat.intensity = 1; m.clearCoat.roughness = 0; break;
+    case 'brushed': m.metallic = 1; m.anisotropy.isEnabled = true; m.anisotropy.intensity = 1; break;
     case 'iridescent':
       m.metallic = 1; m.iridescence.isEnabled = true; m.iridescence.intensity = 1;
-      m.iridescence.indexOfRefraction = 1.3; m.iridescence.minimumThickness = 120; m.iridescence.maximumThickness = 560; break;
+      m.iridescence.indexOfRefraction = 1.3; m.iridescence.minimumThickness = 100; m.iridescence.maximumThickness = 800; break;
     case 'pearl':
-      m.iridescence.isEnabled = true; m.iridescence.intensity = 0.45; m.iridescence.minimumThickness = 250; m.iridescence.maximumThickness = 450;
-      m.sheen.isEnabled = true; m.sheen.intensity = 0.6; m.sheen.color = new Color3(1, 0.95, 1);
-      m.clearCoat.isEnabled = true; m.clearCoat.roughness = 0.1; break;
-    case 'lacquer': m.metallic = 0.15; m.clearCoat.isEnabled = true; m.clearCoat.roughness = 0.02; m.clearCoat.intensity = 1; break;
-    case 'ceramic': m.clearCoat.isEnabled = true; m.clearCoat.roughness = 0.05; break;
-    case 'rubber': m.sheen.isEnabled = true; m.sheen.intensity = 0.25; m.sheen.roughness = 0.6; m.environmentIntensity = 0.6; break;
-    case 'velvet': m.sheen.isEnabled = true; m.sheen.intensity = 1; m.sheen.roughness = 0.35; break;
-    case 'wax':
-      m.subSurface.isTranslucencyEnabled = true; m.subSurface.translucencyIntensity = 0.9;
-      m.clearCoat.isEnabled = true; m.clearCoat.intensity = 0.4; m.clearCoat.roughness = 0.25; break;
-    case 'jelly':
-      m.subSurface.isRefractionEnabled = true; m.subSurface.refractionIntensity = 0.85; m.subSurface.indexOfRefraction = 1.33;
-      m.subSurface.isTranslucencyEnabled = true; m.subSurface.translucencyIntensity = 0.6;
+      m.iridescence.isEnabled = true; m.iridescence.intensity = 0.8; m.iridescence.minimumThickness = 250; m.iridescence.maximumThickness = 500;
+      m.sheen.isEnabled = true; m.sheen.intensity = 0.7; m.sheen.color = new Color3(1, 0.95, 1);
       m.clearCoat.isEnabled = true; m.clearCoat.roughness = 0.05; break;
+    // candy car paint: metallic flake color under a wet clear coat
+    case 'lacquer': m.metallic = 0.55; m.clearCoat.isEnabled = true; m.clearCoat.roughness = 0; m.clearCoat.intensity = 1; break;
+    // glazed: soft diffuse body under a perfectly sharp glaze
+    case 'ceramic': m.metallicF0Factor = 0.3; m.clearCoat.isEnabled = true; m.clearCoat.roughness = 0; m.clearCoat.intensity = 0.7; m.sheen.isEnabled = true; m.sheen.intensity = 0.3; m.sheen.color = new Color3(1, 1, 1); break;
+    // dark in the middle, bright soft edges
+    case 'velvet': m.metallicF0Factor = 0; m.environmentIntensity = 0.35; m.sheen.isEnabled = true; m.sheen.intensity = 1.6; m.sheen.roughness = 0.45; break;
+    case 'wax':
+      m.metallicF0Factor = 0.5; m.subSurface.isTranslucencyEnabled = true; m.subSurface.translucencyIntensity = 1;
+      m.clearCoat.isEnabled = true; m.clearCoat.intensity = 0.25; m.clearCoat.roughness = 0.35; break;
+    // see-through: the body is mostly transparent, reflections stay bright on top
+    case 'jelly':
+      m.alpha = 0.6; m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND; m.useRadianceOverAlpha = true; m.useSpecularOverAlpha = true;
+      m.subSurface.isTranslucencyEnabled = true; m.subSurface.translucencyIntensity = 1;
+      m.clearCoat.isEnabled = true; m.clearCoat.roughness = 0; break;
     case 'glass':
-      m.subSurface.isRefractionEnabled = true; m.subSurface.refractionIntensity = 1; m.subSurface.indexOfRefraction = 1.5; break;
-    case 'neon': m.environmentIntensity = 0.3; break;
+      m.alpha = 0.18; m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND; m.useRadianceOverAlpha = true; m.useSpecularOverAlpha = true;
+      m.metallicF0Factor = 2; m.environmentIntensity = 1.6; break;
+    case 'neon': m.metallicF0Factor = 0.2; m.environmentIntensity = 0.2; break;
   }
   m.preset = preset;
   return m;
@@ -62,21 +71,23 @@ export function makeMaterial(name, preset, scene) {
 
 // Per-frame values. gloss 0..1 maps to a sensible roughness range for each surface.
 export function applySurface(m, mat) {
-  const col = Color3.FromHexString(mat.color);
+  const col = Color3.FromHexString(mat.color), W = Color3.White();
   const g = mat.gloss ?? 0.5;
   switch (m.preset) {
-    case 'matte': m.albedoColor = col; m.roughness = 1 - g * 0.35; break;
-    case 'rubber': m.albedoColor = col; m.roughness = 0.85 - g * 0.3; break;
-    case 'velvet': m.albedoColor = col.scale(0.55); m.sheen.color = Color3.Lerp(col, Color3.White(), 0.35); m.roughness = 0.9 - g * 0.2; break;
-    case 'chrome': case 'iridescent': m.albedoColor = col; m.roughness = (1 - g) * 0.5; break;
-    case 'brushed': m.albedoColor = col; m.roughness = 0.15 + (1 - g) * 0.45; break;
-    case 'pearl': m.albedoColor = Color3.Lerp(col, Color3.White(), 0.25); m.roughness = 0.2 + (1 - g) * 0.4; break;
-    case 'lacquer': m.albedoColor = col; m.roughness = 0.1 + (1 - g) * 0.5; break;
-    case 'glass': m.albedoColor = Color3.White(); m.subSurface.tintColor = col; m.roughness = (1 - g) * 0.4; break;
+    case 'matte': m.albedoColor = col; m.roughness = 1; break;
+    case 'rubber': m.albedoColor = col.scale(0.5); m.sheen.color = Color3.Lerp(col, W, 0.3); m.roughness = 0.9 - g * 0.2; break;
+    case 'velvet': m.albedoColor = col.scale(0.3); m.sheen.color = Color3.Lerp(col, W, 0.45); m.roughness = 1; break;
+    case 'chrome': m.albedoColor = Color3.Lerp(col, W, 0.35); m.roughness = (1 - g) * 0.18; break;
+    case 'iridescent': m.albedoColor = Color3.Lerp(col, W, 0.5); m.roughness = (1 - g) * 0.3; break;
+    case 'brushed': m.albedoColor = col; m.roughness = 0.2 + (1 - g) * 0.35; break;
+    case 'pearl': m.albedoColor = Color3.Lerp(col, W, 0.45); m.roughness = 0.25 + (1 - g) * 0.35; break;
+    case 'lacquer': m.albedoColor = col; m.roughness = 0.3 + (1 - g) * 0.3; m.clearCoat.roughness = (1 - g) * 0.15; break;
+    case 'ceramic': m.albedoColor = Color3.Lerp(col, W, 0.25); m.roughness = 0.85; m.clearCoat.roughness = (1 - g) * 0.25; break;
+    case 'glass': m.albedoColor = col; m.roughness = (1 - g) * 0.25; break;
     case 'jelly': m.albedoColor = col; m.subSurface.tintColor = col; m.roughness = (1 - g) * 0.3; break;
-    case 'wax': m.albedoColor = col; m.subSurface.tintColor = col; m.roughness = 0.75 - g * 0.4; break;
-    case 'neon': m.albedoColor = col.scale(0.2); m.emissiveColor = col.scale(0.4 + g * 2.6); m.roughness = 0.35; break;
-    default: m.albedoColor = col; m.roughness = (1 - g) * 0.8 + 0.05;
+    case 'wax': m.albedoColor = Color3.Lerp(col, W, 0.15); m.subSurface.tintColor = col; m.roughness = 0.7 - g * 0.3; break;
+    case 'neon': m.albedoColor = col.scale(0.1); m.emissiveColor = col.scale(0.6 + g * 3); m.roughness = 0.35; break;
+    default: m.albedoColor = col; m.roughness = 0.15 + (1 - g) * 0.4; if (m.clearCoat.isEnabled) m.clearCoat.roughness = (1 - g) * 0.2; // gloss
   }
   applyDetail(m, mat.detail);
 }

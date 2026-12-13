@@ -94,6 +94,7 @@ export class Lights {
       light.angle = 2 * Math.atan((b.R * 1.5) / dist) + 0.25; light.exponent = 1.5;
       light.diffuse = Color3.FromHexString(col); light.specular = light.diffuse;
       light.intensity = power * 4 * dist * dist; // physical falloff: keep brightness the same at any distance
+      light.radius = dist * 0.12; // a softbox, not a bulb: broad highlights on shiny surfaces
       light.shadowMinZ = Math.max(0.1, dist - b.R * 2.5); light.shadowMaxZ = dist + b.R * 4;
     };
     aim(this.key, look.keyAngle, look.keyHeight, mood.key[0], mood.key[1] * bright * dim);

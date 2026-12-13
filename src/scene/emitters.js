@@ -128,7 +128,7 @@ export class Emitters {
       const col = L.col[i] || Color3.FromHexString(e.color), pos = emitterPos(e, t, C, R, fwdYaw, L.sweep);
       s.light.position.copyFrom(pos); s.light.diffuse = col; s.light.specular = col;
       const d = Vector3.Distance(pos, C);
-      s.light.intensity = lv * (e.place === 'behind' ? 6 : 3) * d * d;
+      s.light.intensity = lv * (e.place === 'behind' ? 3.5 : 3) * d * d;
       s.light.radius = R * 0.12 * e.size; // a soft source: broad, glossy highlights
       total += lv; avg.addInPlace(col.scale(lv));
       if (e.place === 'front') { flash = Math.max(flash, lv * Math.min(1, e.size)); flashCol.copyFrom(col); s.glow.setEnabled(false); return; }
@@ -160,9 +160,9 @@ export class Emitters {
     this.backGlow.setEnabled(bi > 0.003);
     // haze: the air takes on the color of the light
     if (haze > 0.001) {
-      scene.fogMode = Scene.FOGMODE_EXP2; scene.fogDensity = (haze * 0.1) / Math.max(0.5, R);
+      scene.fogMode = Scene.FOGMODE_EXP2; scene.fogDensity = (haze * 0.07) / Math.max(0.5, R);
       const lit = total > 0 ? avg.scale(1 / Math.max(1, total)) : Color3.Black();
-      scene.fogColor = Color3.FromHexString(bgHex).add(lit.scale(Math.min(1, total * 0.2) * haze)).add(bc.scale(bi * haze * 0.3));
+      scene.fogColor = Color3.FromHexString(bgHex).add(lit.scale(Math.min(1, total * 0.12) * haze)).add(bc.scale(bi * haze * 0.3));
     } else scene.fogMode = Scene.FOGMODE_NONE;
   }
 }
