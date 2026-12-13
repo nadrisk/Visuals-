@@ -106,6 +106,7 @@ export function newProject() {
     rig: defaultRig(),
     emitters: SETUPS.halo.make(MOODS.studio.rig),
     lightEvents: [],
+    lfos: [],
     look: { mood: 'studio', keyAngle: -40, keyHeight: 45, brightness: 1, rim: 1, softness: 0.5, shadows: true, shadow: 1 },
     world: { bg: 'gradient', bgTop: '#3b3946', bgBottom: '#0e0d12', floor: 'gloss', floorColor: '#1b1a21', bgImage: null, bgDim: 1 },
     grade: defaultGrade(),
@@ -127,6 +128,7 @@ export function upgrade(p) {
   p.cam = { snap: 'bar', loop: false, drift: 1.5, ...p.cam };
   p.rig = { ...defaultRig(), ...p.rig };
   p.lightEvents = p.lightEvents || [];
+  p.lfos = p.lfos || [];
   p.grade = { ...defaultGrade(), ...p.grade };
   p.world = { bgImage: null, bgDim: 1, ...p.world };
   if (!p.emitters) { // the old light rig becomes a matching set of emitters

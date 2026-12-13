@@ -4,6 +4,7 @@
 // always aims at its subject, so no position can be "wrong".
 import { Vector3 } from './bjs.js';
 import { trig } from './rhythm.js';
+import { modV } from './lfo.js';
 
 const D2R = Math.PI / 180;
 // vertical field of view of each lens. Fisheye renders wide, then bends the picture (stage.js).
@@ -204,7 +205,7 @@ function fxMods(fx, t, ctx, safe, m) {
 }
 
 // Point the camera. ctx = { hits, bpm, offset } for beat FX; safe = flash-safe.
-export function placeCamera(cam, project, objects, t, aspect, duration, ctx = null, safe = true) {
+export function placeCamera(cam, project, objects, t, aspect, duration, ctx = null, safe = true, mods = null) {
   const st = cameraState(project, objects, t, duration, aspect);
   let cx, cy, cz, R, az, elev, d, fov, fit, fish = 0, roll = 0, tilt = 0, push = 1, guard = true;
   const m = { az: 0, elev: 0, dist: 1, fov: 1, roll: 0, yaw: 0, pitch: 0, shake: 0, fov0: 45 };
@@ -229,6 +230,11 @@ export function placeCamera(cam, project, objects, t, aspect, duration, ctx = nu
     ({ x: cx, y: cy, z: cz } = b.C); R = b.R;
     az = v.az + (v.orbit ? t * 6 : 0); elev = v.elev; d = 0.75; fov = 45;
     fit = fitDistance(project, objects, null, b.C, az, elev, fov, aspect);
+  }
+  // LFOs
+  if (mods) {
+    m.roll += 45 * modV(mods, 'cam.roll'); m.az += 90 * modV(mods, 'cam.orbit');
+    m.fov *= Math.max(0.3, 1 - 0.4 * modV(mods, 'cam.zoom')); m.dist *= Math.max(0.2, 1 + 0.5 * modV(mods, 'cam.dist'));
   }
   az += m.az; elev = Math.max(ELEV_MIN, Math.min(ELEV_MAX, elev + m.elev));
   fov = Math.max(6, Math.min(120, fov * m.fov));

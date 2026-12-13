@@ -7,6 +7,7 @@ import { Emitters } from './emitters.js';
 import { evalLight } from './rhythm.js';
 import { audio } from '../core/audio.js';
 import { placeCamera, stutterTime } from './camera.js';
+import { lfoMods, modV } from './lfo.js';
 import { duration } from '../core/state.js';
 
 export const ASPECTS = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:5': 4 / 5 };
@@ -32,19 +33,24 @@ export class World {
     t = stutterTime(project, t); // a cue's frame-rate stutter holds the whole picture
     this.stage.syncWorld(project.world);
     const s = project.song, actx = { hits: audio.hits, bpm: s ? s.bpm : 120, offset: s ? s.offset : 0 };
-    this.objects.evaluate(project, t, actx);
+    const mods = lfoMods(project, t, actx);
+    this.objects.evaluate(project, t, actx, mods);
     const b = this.objects.bounds(project), mood = MOODS[project.look.mood] || MOODS.studio;
-    const em = project.emitters;
+    const em = project.emitters.map((e, i) => {
+      const p = modV(mods, `em.${i}.power`), a = modV(mods, `em.${i}.angle`);
+      return p || a ? { ...e, power: e.power * Math.max(0, 1 + p), angle: e.angle + 180 * a } : e;
+    });
     const L = evalLight(project, t, actx, em.length, em.map((e) => e.color));
     this.lights.update(project.look, b, L.dim);
-    this.stage.applyGrade(project.grade, mood);
-    this.camera(project, b, t, aspect, actx);
+    const G = project.grade, ge = modV(mods, 'grade.exposure'), gs = modV(mods, 'grade.saturation'), gw = modV(mods, 'grade.warmth');
+    this.stage.applyGrade(ge || gs || gw ? { ...G, exposure: G.exposure + ge, saturation: G.saturation + 60 * gs, warmth: Math.max(-1, Math.min(1, G.warmth + gw)) } : G, mood);
+    this.camera(project, b, t, aspect, actx, mods);
     this.emitters.update(em, L, t, b, project.rig.haze, this.stage.camera, project.world.bgBottom);
     this.light = L;
   }
 
-  camera(project, b, t, aspect, actx) {
-    placeCamera(this.stage.camera, project, this.objects, t, aspect, duration(project), actx, project.rig.flashSafe);
+  camera(project, b, t, aspect, actx, mods) {
+    placeCamera(this.stage.camera, project, this.objects, t, aspect, duration(project), actx, project.rig.flashSafe, mods);
     this.stage.syncLens();
   }
 

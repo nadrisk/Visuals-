@@ -9,6 +9,7 @@ import { buildText, extrudeLoops, imageLoops } from './extrude.js';
 import { makeMaterial, applySurface } from './materials.js';
 import { assetGet } from '../core/store.js';
 import { arrayOffsets, keyState, reaction, swapState, spinAngle } from './motion.js';
+import { modV, modUp } from './lfo.js';
 
 const D2R = Math.PI / 180;
 // Model importers are only downloaded the first time a model is used.
@@ -224,7 +225,7 @@ export class Objects {
   }
 
   // Place everything for time t. ctx = { hits, bpm, offset } for beat reactions.
-  evaluate(project, t = 0, ctx = { bpm: 120, offset: 0 }) {
+  evaluate(project, t = 0, ctx = { bpm: 120, offset: 0 }, mods = null) {
     this.project = project;
     const swap = swapState(project, t, ctx);
     for (const o of project.objects) {
@@ -233,7 +234,10 @@ export class Objects {
       this.ensureCopies(n, offs.length);
       const all = [{ node: n.root }, ...n.copies];
       if (o.hidden) { for (const c of all) c.node.setEnabled(false); continue; }
-      const k = keyState(project, o.id, t), m = o.motion;
+      const k = { ...keyState(project, o.id, t) }, m = o.motion;
+      if (mods) { // LFOs on this object
+        k.turn += 180 * modV(mods, `obj.${o.id}.turn`); k.size *= Math.max(0.05, 1 + 0.5 * modV(mods, `obj.${o.id}.size`)); k.lift += 0.5 * modUp(mods, `obj.${o.id}.lift`);
+      }
       let show = k.show;
       if (swap && m && m.mode === 'swap') show *= swap.on === o.id ? swap.pop : 0;
       const turn0 = o.turn + k.turn + spinAngle(m, t, ctx.bpm), a = turn0 * D2R, ca = Math.cos(a), sa = Math.sin(a);

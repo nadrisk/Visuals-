@@ -17,6 +17,7 @@ import { RESOLUTIONS, FPS, exportRange } from '../export/exporter.js';
 import { ASPECTS } from '../scene/world.js';
 import { ARRAYS, MAX_COPIES, REACTIONS, REACTION_HINT, keyState } from '../scene/motion.js';
 import { ARRANGE, arrange } from '../scene/arrange.js';
+import { SHAPES, RATES, MAX_LFOS, newLfo, wave, lfoTargets } from '../scene/lfo.js';
 
 const KIND_ICON = { shape: '◆', model: '▲', text: 'T', extrude: '▣' };
 const SHAPE_TILES = [['sphere', '●'], ['box', '■'], ['torus', '◎'], ['knot', '∞'], ['cylinder', '▮'], ['cone', '▲'], ['capsule', '⬮'], ['gem', '◆']];
@@ -307,7 +308,7 @@ const POS_LABEL = { front: 'front', back: 'behind', rig: 'all' };
 
 // ---------- Timeline ----------
 export function timelinePanel(ctx) {
-  return [...cueSections(ctx), ...songSections(ctx)];
+  return [...cueSections(ctx), ...lfoSections(), ...songSections(ctx)];
 }
 
 function cueSections(ctx) {
@@ -368,6 +369,40 @@ function cueSections(ctx) {
 }
 const TRANS_LABEL = { glide: 'glide', cut: 'cut', push: 'push' };
 const nearestHeight = (e) => HEIGHTS.reduce((a, b) => (Math.abs(b[2] - e) < Math.abs(a[2] - e) ? b : a))[0];
+
+// A small drawing of one LFO's wave over two cycles.
+function wavePreview(l) {
+  const c = el('canvas', { class: 'wave', width: 240, height: 40 }), g = c.getContext('2d');
+  g.strokeStyle = '#3d8bfd'; g.lineWidth = 2; g.beginPath();
+  for (let x = 0; x <= 240; x++) {
+    const y = 20 - 15 * wave({ ...l, sync: false, hz: 1 }, (x / 240) * 2, {}) * Math.min(1, Math.abs(l.depth) + 0.15) * Math.sign(l.depth || 1);
+    if (x) g.lineTo(x, y); else g.moveTo(x, y);
+  }
+  g.stroke();
+  return c;
+}
+
+function lfoSections() {
+  const p = state.project, targets = lfoTargets(p), out = [];
+  out.push(section('LFOs',
+    hint('An LFO moves one setting up and down by itself, in time with the song: a slow camera roll, a pulsing size, a light that sweeps around, a breathing exposure.'),
+    p.lfos.length < MAX_LFOS ? el('div', { class: 'btns' }, button('＋ Add LFO', () => commit(() => { p.lfos.push(newLfo()); }))) : null));
+  p.lfos.forEach((l, i) => {
+    const known = targets.some(([v]) => v === l.target);
+    out.push(section(`LFO ${i + 1}`,
+      select('Moves', known ? targets : [[l.target, '(removed)'], ...targets], () => l.target, (v) => { l.target = v; }),
+      el('div', { class: 'chips' }, ...SHAPES.map(([k, label]) =>
+        el('button', { class: 'chip2' + (l.shape === k ? ' on' : ''), onclick: () => commit(() => { l.shape = k; }) }, label))),
+      wavePreview(l),
+      seg('Timing', [[true, 'Beat sync'], [false, 'Free']], () => l.sync, (v) => { l.sync = v; }),
+      l.sync ? seg('Cycle', RATES, () => l.beats, (v) => { l.beats = v; })
+        : slider('Speed', () => l.hz, (v) => { l.hz = v; }, { min: 0.02, max: 8, step: 0.01, unit: ' Hz' }),
+      slider('Depth', () => l.depth, (v) => { l.depth = v; }, { min: -1, max: 1, step: 0.01 }),
+      slider('Phase', () => l.phase, (v) => { l.phase = v; }, { min: 0, max: 1, step: 0.01 }),
+      el('div', { class: 'btns' }, button('Remove', () => commit(() => { p.lfos.splice(i, 1); }), 'danger'))));
+  });
+  return out;
+}
 
 function songSections(ctx) {
   const p = state.project, s = p.song, out = [];
