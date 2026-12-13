@@ -1,254 +1,260 @@
 import './style.css';
-import { state, setProject, newProject, onChange, undo, redo, newObject, newLight, newShot, LIGHT_SETUPS, MATERIAL_PRESETS, presetValues } from './core/state.js';
-import { kvGet, assetGet, assetClear, kvSet } from './core/store.js';
-import { audio, loadSong, play, stop, currentTime, clearSong, detectTempo, addStem, clearStems, setMidi } from './core/audio.js';
-import { parseMidi } from './core/midi.js';
-import { World3D, ASPECTS } from './scene/world3d.js';
-import { objectsPanel, lookPanel, fxPanel, motionPanel, cameraPanel, audioPanel, exportPanel, fmtDur } from './ui/panels.js';
+import { state, setProject, newProject, onChange, undo, redo, commit, quiet, selected, uid, duration, SCHEMA } from './core/state.js';
+import { kvGet, kvSet, assetGet, assetSet, assetClear } from './core/store.js';
+import { audio, loadSong, clearSong, detectTempo, play, stop, playhead } from './core/audio.js';
+import { World, ASPECTS } from './scene/world.js';
+import { separate } from './scene/objects.js';
+import { PANELS, fmtTime, fmtDur } from './ui/panels.js';
+import { mountTimeline } from './ui/timeline.js';
+import { el, button } from './ui/dom.js';
 import { estimate, renderVideo, renderStill } from './export/exporter.js';
-import { el, button } from './ui/controls.js';
 
 const $ = (s) => document.querySelector(s);
-const canvas = $('#render-canvas');
-const world = new World3D(canvas);
-const panelEl = $('#panel');
-const PANELS = { objects: objectsPanel, look: lookPanel, fx: fxPanel, motion: motionPanel, camera: cameraPanel, audio: audioPanel, export: exportPanel };
-
-let exporting = false, playing = false, playStart = 0, playOffset = 0;
+const canvas = $('#render-canvas'), panelEl = $('#panel'), overlay = $('#overlay');
+const world = new World(canvas);
+let exporting = false, playing = false, playStart = 0, playFrom = 0;
+const ticks = new Set();
 
 const ctx = {
+  world, ui: { freeTurn: false },
   select(id) { state.sel = id; world.objects.setHighlight(id); refreshPanel(); },
-  reload() { world.sync(state.project).then(() => world.objects.setHighlight(state.sel)); refreshPanel(); },
-  sync() { world.sync(state.project); },
-  refreshPanel: () => refreshPanel(),
-  setTime(t) { setTime(t); },
-  playFrom(t) { setTime(t); startPlay(); },
-  updateTransport: () => updateTransport(),
-  layout: () => layout(),
-  toast,
-  estimate: () => withPause(() => estimate(world, state.project)),
+  setTime: (t) => setTime(t),
+  onTick: (fn) => ticks.add(fn),
+  openOverlay, closeOverlay, toast,
+  async add(o) {
+    commit((p) => { p.objects.push(o); });
+    state.sel = o.id;
+    await world.sync(state.project);
+    quiet((p) => separate(p, world.objects, o.id)); // real size is known once built
+    world.objects.setHighlight(o.id); state.tab = 'scene'; showTab(); reportErrors();
+  },
+  duplicate() {
+    const o = selected(); if (!o) return;
+    const c = { ...JSON.parse(JSON.stringify(o)), id: uid(), name: o.name + ' copy', x: o.x + 0.3 };
+    commit((p) => { p.objects.splice(p.objects.indexOf(o) + 1, 0, c); separate(p, world.objects, c.id); });
+    ctx.select(c.id);
+  },
+  remove() {
+    const o = selected(); if (!o) return;
+    commit((p) => { p.objects = p.objects.filter((x) => x.id !== o.id); });
+    ctx.select(null);
+  },
+  async loadSong(file) {
+    toast('Analyzing song…');
+    try {
+      const id = 'song-' + uid();
+      await assetSet(id, { name: file.name, files: [{ name: file.name, blob: file }] });
+      const dur = await loadSong(file);
+      const tempo = detectTempo() || { bpm: 120, offset: 0 };
+      commit((p) => { p.song = { asset: id, name: file.name, duration: dur, ...tempo }; });
+      toast(`Loaded · ${tempo.bpm} BPM`);
+    } catch (e) { console.error(e); toast('Could not read that audio file'); }
+  },
+  removeSong() { stopPlay(); clearSong(); commit((p) => { p.song = null; }); },
+  estimate: () => paused(() => estimate(world, state.project)),
   renderVideo: () => doRenderVideo(),
-  renderStill: () => doRenderStill(),
-  reloadStems: () => reloadStems(),
+  renderStill: () => doRenderStill(state.project.export.mode),
+  peek: () => doRenderStill('hyper', true),
 };
 
-async function reloadStems() {
-  clearStems();
-  for (const st of state.project.audio.stems || []) {
-    const a = await assetGet(st.asset); if (a) await addStem(a.files[0].blob, st.name);
-  }
-}
-async function loadAudioAssets(p) {
-  if (p.audio.songAsset) {
-    try { const a = await assetGet(p.audio.songAsset); if (a) await loadSong(a.files[0].blob, a.name); } catch (e) { console.warn(e); }
-  }
-  try { await reloadStems(); } catch (e) { console.warn(e); }
-  setMidi(null);
-  if (p.audio.midiAsset) {
-    try { const a = await assetGet(p.audio.midiAsset); if (a) setMidi(parseMidi(await a.files[0].blob.arrayBuffer())); } catch (e) { console.warn(e); }
-  }
-}
-
+// ---------- panels & tabs ----------
 function refreshPanel() {
   const y = panelEl.scrollTop;
+  ticks.clear(); ticks.add(timeline.draw);
   panelEl.replaceChildren(...PANELS[state.tab](ctx).filter(Boolean));
   panelEl.scrollTop = y;
 }
+function showTab() {
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
+  panelEl.scrollTop = 0; refreshPanel();
+}
+document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => { state.tab = b.dataset.tab; showTab(); }));
+$('#btn-export').addEventListener('click', () => { state.tab = 'export'; showTab(); });
 
-// ---- tabs ----
-document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => {
-  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
-  state.tab = b.dataset.tab; panelEl.scrollTop = 0; refreshPanel();
-}));
-
-// ---- layout: fit the chosen aspect ratio inside the stage area ----
+// ---------- layout: fit the video frame in the stage area ----------
 function layout() {
-  const wrap = $('#stage-wrap'), vp = $('#viewport');
-  const a = ASPECTS[state.project ? state.project.aspect : '16:9'];
-  if (window.innerWidth < 900) { // phone: shrink the stage area to the video frame
-    const want = Math.round(Math.min(window.innerHeight * 0.46, (window.innerWidth - 16) / a + 16));
+  const wrap = $('#stage-wrap'), vp = $('#viewport'), a = ASPECTS[state.project ? state.project.aspect : '16:9'];
+  if (window.innerWidth < 900) {
+    const want = Math.round(Math.min(window.innerHeight * 0.4, (window.innerWidth - 12) / a + 12));
     if (wrap.style.height !== want + 'px') wrap.style.height = want + 'px';
   } else wrap.style.height = '';
-  const W = wrap.clientWidth - 16, H = wrap.clientHeight - 16;
+  const W = wrap.clientWidth - 12, H = wrap.clientHeight - 12;
   let w = W, h = W / a; if (h > H) { h = H; w = H * a; }
   vp.style.width = Math.floor(w) + 'px'; vp.style.height = Math.floor(h) + 'px';
   world.stage.engine.resize();
 }
 new ResizeObserver(() => layout()).observe($('#stage-wrap'));
 
-// ---- transport ----
-const scrub = $('#scrub'), timeLabel = $('#time-label'), playBtn = $('#btn-play');
-const fmtT = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
-function updateTransport() {
-  const d = state.project.duration;
-  scrub.max = d; scrub.value = state.t; timeLabel.textContent = `${fmtT(state.t)} / ${fmtT(d)}`;
-}
+// ---------- transport ----------
+const timeline = mountTimeline($('#timeline'), ctx);
+const playBtn = $('#btn-play'), timeLabel = $('#time-label');
 function setTime(t) {
-  state.t = Math.max(0, Math.min(state.project.duration, t));
+  state.t = Math.max(0, Math.min(duration(state.project), t));
   if (playing) { stopPlay(); startPlay(); }
-  updateTransport();
 }
 function startPlay() {
+  if (state.t >= duration(state.project) - 0.05) state.t = 0;
   playing = true; playBtn.textContent = '❚❚';
-  if (state.t >= state.project.duration - 0.05) state.t = 0;
-  play(state.t); playStart = performance.now(); playOffset = state.t;
+  play(state.t); playStart = performance.now(); playFrom = state.t;
 }
 function stopPlay() { playing = false; playBtn.textContent = '▶'; stop(); }
 playBtn.addEventListener('click', () => (playing ? stopPlay() : startPlay()));
-scrub.addEventListener('input', () => { if (playing) stopPlay(); state.t = parseFloat(scrub.value); updateTransport(); });
-document.addEventListener('keydown', (e) => {
-  if (e.code === 'Space' && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { e.preventDefault(); playing ? stopPlay() : startPlay(); }
-});
+$('#btn-start').addEventListener('click', () => setTime(0));
 
-// ---- tap to select ----
+// ---------- viewer: tap to select, drag to look around (preview only) ----------
+const orbitBtn = $('#btn-orbit');
+orbitBtn.addEventListener('click', () => { quiet((p) => { p.view.orbit = !p.view.orbit; }); orbitBtn.classList.toggle('on', state.project.view.orbit); });
 let down = null;
-canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
-canvas.addEventListener('pointerup', (e) => {
-  if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return;
-  const sc = world.stage.scene;
-  const pick = sc.pick(sc.pointerX, sc.pointerY, (m) => m.metadata && m.metadata.objId);
-  ctx.select(pick && pick.hit ? pick.pickedMesh.metadata.objId : null);
+canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, az: state.project.view.az, el: state.project.view.elev, moved: false }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', (e) => {
+  if (!down) return;
+  const dx = e.clientX - down.x, dy = e.clientY - down.y;
+  if (Math.hypot(dx, dy) > 6) down.moved = true;
+  if (down.moved) quiet((p) => { p.view.az = down.az - dx * 0.4; p.view.elev = Math.max(2, Math.min(70, down.el + dy * 0.25)); });
+});
+canvas.addEventListener('pointerup', () => {
+  if (down && !down.moved) {
+    const sc = world.stage.scene, pick = sc.pick(sc.pointerX, sc.pointerY, (m) => m.metadata && m.metadata.objId);
+    ctx.select(pick && pick.hit ? pick.pickedMesh.metadata.objId : null);
+  }
+  down = null;
 });
 
-// ---- undo / redo / menu ----
+// ---------- keyboard (Mac) ----------
+document.addEventListener('keydown', (e) => {
+  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName) || !overlay.hidden) return;
+  const mod = e.metaKey || e.ctrlKey;
+  if (e.code === 'Space') { e.preventDefault(); playing ? stopPlay() : startPlay(); }
+  else if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); ctx.duplicate(); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') { if (state.sel) { e.preventDefault(); ctx.remove(); } }
+  else if (e.key === 'Home') setTime(0);
+});
 $('#btn-undo').addEventListener('click', undo);
 $('#btn-redo').addEventListener('click', redo);
-$('#btn-menu').addEventListener('click', () => {
-  const box = el('div', { class: 'box' },
-    el('h3', {}, 'Project'),
-    el('p', { class: 'hint' }, 'Your project saves automatically on this device.'),
-    el('div', { class: 'btns' },
-      button('New empty project', async () => {
-        if (!confirm('Start a new empty project? The current one will be replaced.')) return;
-        const p = newProject(); p.objects = []; await resetTo(p); closeOverlay();
-      }),
-      button('Load demo scene', async () => { if (!confirm('Replace the current project with the demo?')) return; await resetTo(newProject()); closeOverlay(); }),
-      button('Close', closeOverlay)),
-    el('p', { class: 'hint' }, 'Tip: in Safari, tap Share → Add to Home Screen to use this like an app.'),
-  );
-  openOverlay(box);
-});
-async function resetTo(p) {
-  stopPlay(); clearSong(); clearStems(); setMidi(null); await assetClear(); state.sel = null; state.t = 0;
-  setProject(p); await kvSet('project', JSON.stringify(p));
+
+// ---------- project menu ----------
+$('#btn-menu').addEventListener('click', () => openOverlay(el('div', { class: 'box' },
+  el('h3', {}, 'Project'),
+  el('p', { class: 'hint' }, 'Your project saves automatically on this device.'),
+  el('div', { class: 'btns' },
+    button('New empty project', () => resetTo(false)),
+    button('Load demo scene', () => resetTo(true)),
+    button('Close', closeOverlay)),
+  el('p', { class: 'hint' }, 'On iPhone: Safari → Share → Add to Home Screen to use it like an app.'))));
+async function resetTo(demo) {
+  if (!confirm('Replace the current project?')) return;
+  stopPlay(); clearSong(); await assetClear();
+  const p = newProject(); if (!demo) p.objects = [];
+  state.sel = null; state.t = 0; setProject(p); closeOverlay();
 }
 
-const overlay = $('#overlay');
-function openOverlay(node) { overlay.replaceChildren(node); overlay.hidden = false; }
+// ---------- overlays ----------
+function openOverlay(node, sheet = false) { overlay.replaceChildren(node); overlay.classList.toggle('sheet-mode', sheet); overlay.hidden = false; }
 function closeOverlay() { overlay.hidden = true; overlay.replaceChildren(); }
-
+overlay.addEventListener('click', (e) => { if (e.target === overlay && !exporting) closeOverlay(); });
 let toastTimer;
 function toast(msg) {
-  let t = $('#toast');
-  if (!t) { t = el('div', { id: 'toast', style: 'position:fixed;left:50%;top:60px;transform:translateX(-50%);background:#000c;color:#fff;padding:8px 14px;border-radius:10px;z-index:20;font-size:13px' }); document.body.append(t); }
-  t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 2500);
+  let t = $('#toast'); if (!t) { t = el('div', { id: 'toast' }); document.body.append(t); }
+  t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 2600);
+}
+function reportErrors() {
+  const errs = world.objects.errors.splice(0); if (errs.length) toast(errs.join(' · '));
 }
 
-// ---- export ----
-async function withPause(fn) {
-  const was = playing; if (playing) stopPlay();
-  exporting = true;
-  try { return await fn(); } finally { exporting = false; if (was) startPlay(); }
-}
-
-async function doRenderVideo() {
-  if (playing) stopPlay();
-  const pv = el('canvas', { width: 480, height: 270 });
-  const a = ASPECTS[state.project.aspect]; if (a < 1) { pv.width = 270; pv.height = Math.round(270 / a); } else pv.height = Math.round(480 / a);
-  const bar = el('progress', { max: 1, value: 0 });
-  const info = el('div', { class: 'hint' }, 'Starting…');
-  const ac = new AbortController();
-  const cancel = button('Cancel', () => ac.abort(), 'danger');
-  openOverlay(el('div', { class: 'box' }, el('h3', {}, 'Rendering video'), pv, bar, info, el('div', { class: 'btns' }, cancel),
-    el('p', { class: 'hint' }, 'Keep this screen open. Each frame is rendered at full quality, so this can be slower than real time.')));
-  exporting = true;
-  try {
-    const blob = await renderVideo(world, state.project, {
-      preview: pv, signal: ac.signal,
-      onProgress: (f, el2, left) => { bar.value = f; info.textContent = `${Math.round(f * 100)}% · ${fmtDur(el2)} elapsed · about ${fmtDur(left)} left`; },
-    });
-    showResult(blob, 'video/mp4', 'mp4');
-  } catch (e) {
-    if (e.name === 'AbortError') closeOverlay();
-    else { console.error(e); openOverlay(el('div', { class: 'box' }, el('h3', {}, 'Export failed'), el('p', {}, e.message || String(e)), button('Close', closeOverlay))); }
-  } finally { exporting = false; layout(); }
-}
-
-async function doRenderStill() {
+// ---------- export ----------
+async function paused(fn) {
   if (playing) stopPlay();
   exporting = true;
-  try { const blob = await renderStill(world, state.project, state.t); showResult(blob, 'image/png', 'png'); }
-  catch (e) { toast('Could not save still: ' + e.message); }
-  finally { exporting = false; layout(); }
+  try { return await fn(); } finally { exporting = false; layout(); }
 }
-
-function showResult(blob, type, ext) {
+function doRenderVideo() {
+  const a = ASPECTS[state.project.aspect], pv = el('canvas', { width: a >= 1 ? 480 : 270, height: a >= 1 ? Math.round(480 / a) : Math.round(270 / a) });
+  const bar = el('progress', { max: 1, value: 0 }), info = el('div', { class: 'hint' }, 'Starting…'), ac = new AbortController();
+  openOverlay(el('div', { class: 'box' }, el('h3', {}, state.project.export.mode === 'hyper' ? 'Rendering · ✨ Hyperreal' : 'Rendering · ⚡ Fast'), pv, bar, info,
+    el('div', { class: 'btns' }, button('Cancel', () => ac.abort(), 'danger')),
+    el('p', { class: 'hint' }, 'Keep this screen open. On iPhone, keep it plugged in for long renders.')));
+  return paused(async () => {
+    try {
+      const blob = await renderVideo(world, state.project, {
+        preview: pv, signal: ac.signal,
+        onProgress: (f, e, left) => { bar.value = f; info.textContent = `${Math.round(f * 100)}% · ${fmtDur(e)} elapsed · about ${fmtDur(left)} left`; },
+      });
+      showResult(blob, 'video/mp4', 'mp4');
+    } catch (e) {
+      if (e.name === 'AbortError') closeOverlay();
+      else { console.error(e); openOverlay(el('div', { class: 'box' }, el('h3', {}, 'Export failed'), el('p', {}, e.message || String(e)), button('Close', closeOverlay))); }
+    }
+  });
+}
+function doRenderStill(mode, peek = false) {
+  if (peek) openOverlay(el('div', { class: 'box' }, el('h3', {}, 'Rendering this frame in ✨ Hyperreal…')));
+  return paused(async () => {
+    try { showResult(await renderStill(world, state.project, state.t, mode, peek ? 720 : 0), 'image/png', 'png', peek); }
+    catch (e) { console.error(e); closeOverlay(); toast('Could not render: ' + e.message); }
+  });
+}
+function showResult(blob, type, ext, peek = false) {
   const url = URL.createObjectURL(blob);
-  const name = `nadrisk-visuals-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`;
-  const media = type.startsWith('video') ? el('video', { src: url, controls: true, playsinline: true, style: 'width:100%;border-radius:8px' }) : el('img', { src: url, style: 'width:100%;border-radius:8px' });
+  const name = `nadrisk-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`;
+  const media = type.startsWith('video') ? el('video', { src: url, controls: true, playsinline: true }) : el('img', { src: url });
   const file = new File([blob], name, { type });
   const canShare = navigator.canShare && navigator.canShare({ files: [file] });
-  openOverlay(el('div', { class: 'box' }, el('h3', {}, 'Done'), media,
+  openOverlay(el('div', { class: 'box' }, el('h3', {}, peek ? '✨ Hyperreal preview' : 'Done'), media,
     el('p', { class: 'hint' }, `${(blob.size / 1e6).toFixed(1)} MB`),
     el('div', { class: 'btns' },
       canShare ? button('Save / Share…', () => navigator.share({ files: [file] }).catch(() => {}), 'primary') : null,
       el('a', { class: 'btn' + (canShare ? '' : ' primary'), href: url, download: name }, 'Download'),
-      button('Close', () => { closeOverlay(); URL.revokeObjectURL(url); })),
-    canShare ? el('p', { class: 'hint' }, 'On iPhone: Save / Share → Save Video puts it in Photos.') : null));
+      button('Close', () => { closeOverlay(); URL.revokeObjectURL(url); }))));
 }
 
-// ---- render loop with automatic draft preview ----
-let frameTimes = [], scaleBoost = 1, lastUi = 0, lastCheck = performance.now();
-const baseScale = 1 / Math.min(2, window.devicePixelRatio || 1);
+// ---------- render loop (auto lowers preview resolution when the device struggles) ----------
+let frameTimes = [], boost = 1, lastCheck = performance.now(), lastUi = 0;
 world.stage.engine.runRenderLoop(() => {
   if (exporting || !state.project) return;
   const now = performance.now();
   if (playing) {
-    state.t = audio.buffer ? currentTime() : playOffset + (now - playStart) / 1000;
-    if (state.t >= state.project.duration) { stopPlay(); state.t = 0; startPlay(); }
+    state.t = audio.buffer ? playhead() : playFrom + (now - playStart) / 1000;
+    if (state.t >= duration(state.project)) { stopPlay(); state.t = 0; startPlay(); }
   }
   const vp = $('#viewport');
-  world.fps = Math.max(10, Math.min(60, world.stage.engine.getFps() || 60));
-  world.frame(state.t, vp.clientWidth / Math.max(1, vp.clientHeight));
+  world.frame(state.project, state.t, vp.clientWidth / Math.max(1, vp.clientHeight));
   world.render();
   frameTimes.push(world.stage.engine.getDeltaTime()); if (frameTimes.length > 60) frameTimes.shift();
   if (now - lastCheck > 1500 && frameTimes.length >= 30) {
     lastCheck = now;
     const avg = frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length;
-    if (avg > 34 && scaleBoost < 2.5) scaleBoost = Math.min(2.5, scaleBoost + 0.35);
-    else if (avg < 20 && scaleBoost > 1) scaleBoost = Math.max(1, scaleBoost - 0.2);
-    world.stage.engine.setHardwareScalingLevel(baseScale * scaleBoost);
-    $('#draft-badge').hidden = scaleBoost <= 1.01;
+    if (avg > 34 && boost < 2.5) boost = Math.min(2.5, boost + 0.35);
+    else if (avg < 20 && boost > 1) boost = Math.max(1, boost - 0.2);
+    world.stage.engine.setHardwareScalingLevel(world.stage.baseScale * boost);
+    $('#draft-badge').hidden = boost <= 1.01;
   }
-  if (now - lastUi > 100) { lastUi = now; updateTransport(); }
+  timeLabel.textContent = `${fmtTime(state.t)} / ${fmtTime(duration(state.project))}`;
+  timeline.draw();
+  if (now - lastUi > 120) { lastUi = now; for (const fn of ticks) if (fn !== timeline.draw) fn(); }
 });
 
-// ---- state events ----
+// ---------- state events ----------
 onChange(async (kind) => {
-  if (kind === 'load') {
-    if (!state.project.objects.find((o) => o.id === state.sel)) state.sel = null;
-    await world.sync(state.project);
-    world.objects.setHighlight(state.sel);
-    layout(); updateTransport(); refreshPanel();
-  }
+  if (kind === 'live') return; // the render loop picks up live changes by itself
+  if (!state.project.objects.find((o) => o.id === state.sel)) state.sel = null;
+  await world.sync(state.project);
+  world.objects.setHighlight(state.sel);
+  orbitBtn.classList.toggle('on', state.project.view.orbit);
+  layout(); refreshPanel(); reportErrors();
 });
 
-// ---- boot ----
+// ---------- boot ----------
 (async function boot() {
   let p = null;
   try { const s = await kvGet('project'); if (s) p = JSON.parse(s); } catch {}
-  if (!p || p.version !== 1) p = newProject();
-  // migrate projects saved by older versions
-  const fresh = newProject();
-  Object.assign(p, { camMode: 'sequence', cutEvery: 4, cutOrder: 'order', ...p });
-  if (!p.fx) p.fx = fresh.fx;
-  p.audio = { ...fresh.audio, ...p.audio };
-  state.t = Math.min(2.5, p.duration);
+  if (!p || p.schema !== SCHEMA) p = newProject();
+  if (p.song) {
+    try { const a = await assetGet(p.song.asset); if (a) await loadSong(a.files[0].blob); } catch (e) { console.warn(e); }
+  }
+  state.t = 0;
   setProject(p);
-  await loadAudioAssets(p);
-  refreshPanel();
-  if (world.errors.length) toast(world.errors.join(' · '));
-  window.__app = { world, state, audio, detectTempo, mods: { newObject, newLight, newShot, LIGHT_SETUPS, MATERIAL_PRESETS, presetValues } }; // for debugging / tests
+  window.__app = { world, state, audio, ctx }; // for tests
 })();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});

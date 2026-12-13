@@ -1,5 +1,5 @@
 // Offline support: cache the app after first visit. Hashed assets are cache-first, the page is network-first.
-const CACHE = 'nv-v1';
+const CACHE = 'nv-studio-1';
 self.addEventListener('install', (e) => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {

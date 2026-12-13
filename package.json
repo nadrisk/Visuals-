@@ -11,7 +11,6 @@
   "dependencies": {
     "@babylonjs/core": "^9.39.0",
     "@babylonjs/loaders": "^9.39.0",
-    "@babylonjs/materials": "^9.39.0",
     "@fontsource/anton": "^5.3.1",
     "@fontsource/inter": "^5.3.2",
     "@fontsource/orbitron": "^5.3.1",

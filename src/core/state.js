@@ -1,148 +1,97 @@
-// Project state: plain JSON, autosaved; undo/redo by snapshots.
-import { ARRAY_PARAMS, OBJECT_PARAMS, MATERIAL_PARAMS, LIGHT_PARAMS, WORLD_PARAMS, SHOT_COMMON, SHOT_TYPES, defaults } from './params.js';
+// Project data, undo / redo and autosave. The 3D world reads this every frame, so most edits
+// need nothing more than changing the data.
 import { kvSet } from './store.js';
-import { FX_PARAMS } from '../scene/fx.js';
 
-let idc = Date.now() % 100000;
-export const uid = (p) => `${p}${(idc++).toString(36)}`;
+export const SCHEMA = 'studio-1';
 
-export const MATERIAL_PRESETS = {
-  original: { label: 'Original (from file)' },
-  plastic: { label: 'Glossy plastic', color: '#e8e8f0', rough: 0.25 },
-  matte: { label: 'Matte', color: '#cfcfd8', rough: 0.9 },
-  chrome: { label: 'Chrome', color: '#f2f2f5', rough: 0.04 },
-  gold: { label: 'Gold', color: '#ffc85a', rough: 0.12 },
-  copper: { label: 'Copper', color: '#f29a6b', rough: 0.18 },
-  brushed: { label: 'Brushed metal', color: '#c9ccd6', rough: 0.38 },
-  glass: { label: 'Glass', color: '#ffffff', rough: 0.02 },
-  iridescent: { label: 'Iridescent', color: '#c8c8dc', rough: 0.1 },
-  ceramic: { label: 'Ceramic (clear coat)', color: '#f05a4a', rough: 0.5 },
-  rubber: { label: 'Rubber', color: '#26262b', rough: 0.75 },
-  stone: { label: 'Stone', color: '#8f8a82', rough: 0.85 },
-  jelly: { label: 'Jelly / wax', color: '#ff5fa2', rough: 0.15 },
-  neon: { label: 'Neon (emits light)', color: '#ff3d9a', rough: 0.4, glow: 1 },
-  wire: { label: 'Neon wireframe', color: '#2de2e6', rough: 0.5, glow: 1 },
-};
+export const state = { project: null, sel: null, tab: 'scene', t: 0 };
 
-export const SHAPES = {
-  sphere: 'Sphere', box: 'Cube', torus: 'Torus (donut)', knot: 'Torus knot', cylinder: 'Cylinder',
-  cone: 'Cone', capsule: 'Capsule', ico: 'Low-poly gem', plane: 'Card (for images)',
-};
+let listeners = [];
+let undoStack = [], redoStack = [], pending = null, saveTimer = null;
+
+export const onChange = (fn) => listeners.push(fn);
+const emit = (kind) => listeners.forEach((fn) => fn(kind));
+const snapshot = () => JSON.stringify(state.project);
+
+export const uid = () => Math.random().toString(36).slice(2, 9);
+
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => kvSet('project', snapshot()).catch(() => {}), 400);
+}
+
+export function setProject(p) {
+  state.project = p; undoStack = []; redoStack = []; pending = null;
+  scheduleSave(); emit('load');
+}
+
+// One undoable change.
+export function commit(fn) {
+  const snap = pending || snapshot(); pending = null;
+  fn(state.project);
+  undoStack.push(snap); if (undoStack.length > 80) undoStack.shift();
+  redoStack = []; scheduleSave(); emit('edit');
+}
+// Continuous change (slider drag): undo snapshot taken once at the start, closed by settle().
+export function live(fn) {
+  if (!pending) pending = snapshot();
+  fn(state.project); scheduleSave(); emit('live');
+}
+export function settle() {
+  if (!pending) return;
+  undoStack.push(pending); pending = null; redoStack = []; emit('edit');
+}
+// Change that is saved but not undoable (e.g. preview angle).
+export function quiet(fn) { fn(state.project); scheduleSave(); }
+
+export function undo() {
+  settle();
+  if (!undoStack.length) return;
+  redoStack.push(snapshot()); state.project = JSON.parse(undoStack.pop()); scheduleSave(); emit('load');
+}
+export function redo() {
+  if (!redoStack.length) return;
+  undoStack.push(snapshot()); state.project = JSON.parse(redoStack.pop()); scheduleSave(); emit('load');
+}
+
+export function selected() {
+  return state.project && state.project.objects.find((o) => o.id === state.sel);
+}
+
+// ---- defaults ----
+const SHAPE_NAMES = { sphere: 'Sphere', box: 'Cube', torus: 'Torus', knot: 'Knot', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', gem: 'Gem' };
 
 export function newObject(kind, extra = {}) {
   const o = {
-    id: uid('o'), kind, name: extra.name || SHAPES[extra.shape] || 'Object',
-    mode: 'grounded', ...defaults(OBJECT_PARAMS),
-    material: { preset: kind === 'model' ? 'original' : 'plastic', ...defaults(MATERIAL_PARAMS), mods: {}, tex: null },
-    motion: {
-      start: 0, end: 0, // end 0 = until the end
-      in: { type: 'pop', dur: 0.8, ease: 'back' },
-      loop: { type: 'none', amount: 0.5, rate: 4, mods: {} },
-      out: { type: 'none', dur: 0.6, ease: 'easeIn' },
-    },
-    array: { type: 'none', seed: 1, ...defaults(ARRAY_PARAMS), mods: {} },
-    mods: {}, ...extra,
+    id: uid(), kind, name: 'Object', hidden: false,
+    place: 'ground', x: 0, z: 0, height: 0.5, plinth: 0.35, turn: 0, size: 1,
+    material: { preset: 'gloss', color: '#e9e6f2', gloss: 0.6 },
+    ...extra,
   };
+  if (kind === 'shape') o.name = SHAPE_NAMES[o.shape] || 'Shape';
+  if (kind === 'text') { o.name = 'Text'; o.text = o.text || 'TEXT'; o.font = o.font || 'anton'; o.depth = 0.25; o.spacing = 0.04; }
+  if (kind === 'extrude') { o.depth = 0.2; o.material = { preset: 'original', color: '#ffffff', gloss: 0.5 }; }
+  if (kind === 'model') o.material = { preset: 'original', color: '#ffffff', gloss: 0.5 };
   return o;
 }
 
-export function newLight(extra = {}) {
-  return { id: uid('l'), type: 'spot', ...defaults(LIGHT_PARAMS), shadows: true, fixture: false, strobe: 'off', mods: {}, ...extra };
-}
-
-export function newShot(type = 'orbit') {
-  const p = defaults(SHOT_TYPES[type].params);
-  return { id: uid('s'), type, ...defaults(SHOT_COMMON), ...p, lens: 'normal', ease: 'easeInOut', target: null, mods: {} };
-}
-
-export const LIGHT_SETUPS = {
-  studio: { label: 'Studio', env: 'studio', lights: [
-    { type: 'spot', angle: 35, elev: 50, power: 1.3, color: '#fff1e0', soft: 0.6, shadows: true },
-    { type: 'point', angle: -60, elev: 25, power: 0.45, color: '#dfe8ff', shadows: false },
-    { type: 'spot', angle: 165, elev: 35, power: 1.1, color: '#ffffff', soft: 0.3, shadows: false },
-  ] },
-  neon: { label: 'Neon pink / cyan', env: 'neon', lights: [
-    { type: 'spot', angle: 300, elev: 40, power: 2.2, color: '#ff2d95', soft: 0.5, shadows: true, fixture: true },
-    { type: 'spot', angle: 60, elev: 35, power: 2.0, color: '#21e6ff', soft: 0.5, shadows: false, fixture: true },
-    { type: 'point', angle: 180, elev: 20, power: 0.6, color: '#7a3cff', shadows: false },
-  ] },
-  sunset: { label: 'Sunset', env: 'sunset', lights: [
-    { type: 'sun', angle: 120, elev: 12, power: 1.6, color: '#ff9a4a', soft: 0.4, shadows: true },
-    { type: 'point', angle: -40, elev: 40, power: 0.5, color: '#8a6cff', shadows: false },
-  ] },
-  moody: { label: 'Moody top light', env: 'night', lights: [
-    { type: 'spot', angle: 0, elev: 82, power: 2.2, color: '#ffffff', soft: 0.25, shadows: true, fixture: true },
-  ] },
-  rim: { label: 'Rim only', env: 'night', lights: [
-    { type: 'spot', angle: 150, elev: 30, power: 2.4, color: '#bfe6ff', soft: 0.4, shadows: false },
-    { type: 'spot', angle: 210, elev: 30, power: 2.4, color: '#ffc0e6', soft: 0.4, shadows: false },
-  ] },
-  white: { label: 'High-key white', env: 'white', lights: [
-    { type: 'sun', angle: 30, elev: 60, power: 1.0, color: '#ffffff', soft: 0.9, shadows: true },
-    { type: 'point', angle: 200, elev: 40, power: 0.5, color: '#ffffff', shadows: false },
-  ] },
-};
-
-export const ENV_PRESETS = {
-  studio: 'Studio softboxes', neon: 'Neon club', sunset: 'Sunset sky', night: 'Night', white: 'White studio',
-};
-
 export function newProject() {
-  const p = {
-    version: 1, duration: 10, aspect: '16:9', camMode: 'sequence', cutEvery: 4, cutOrder: 'order',
-    world: { floor: 'glossy', bg: 'gradient', env: 'neon', ...defaults(WORLD_PARAMS), mods: {} },
-    objects: [], lights: [], shots: [newShot('orbit')],
-    fx: { preset: 'clean', mirror: '0', ...defaults(FX_PARAMS), mods: {} },
-    audio: { bpm: 120, offset: 0, lfo1: { rate: 1, shape: 'sine' }, lfo2: { rate: 4, shape: 'saw' }, songAsset: null, songName: '', stems: [], midiAsset: null, midiName: '', midiOffset: 0 },
-    export: { res: 720, fps: 30, quality: 'standard', from: 0, to: 0, audio: true, flashSafe: true },
+  return {
+    schema: SCHEMA,
+    aspect: '16:9',
+    length: 20, // seconds, used when no song is loaded
+    song: null, // { asset, name, duration, bpm, offset }
+    allowOverlap: false,
+    view: { az: 35, elev: 12, orbit: true },
+    look: { mood: 'studio', keyAngle: -40, keyHeight: 45, brightness: 1, rim: 1, softness: 0.5 },
+    world: { bg: 'gradient', bgTop: '#3b3946', bgBottom: '#0e0d12', floor: 'gloss', floorColor: '#1b1a21', plinthColor: '#dcd8e2' },
+    export: { mode: 'fast', res: 1080, fps: 30, audio: true },
+    objects: [
+      newObject('shape', { shape: 'knot', place: 'plinth', size: 1.1, material: { preset: 'iridescent', color: '#d8d4ec', gloss: 0.85 } }),
+      newObject('shape', { shape: 'sphere', place: 'float', x: -1.7, z: 0.6, height: 0.9, size: 0.6, material: { preset: 'chrome', color: '#e8e8f0', gloss: 0.95 } }),
+      newObject('shape', { shape: 'capsule', x: 1.6, z: 0.5, turn: 20, size: 0.8, material: { preset: 'velvet', color: '#c23a6b', gloss: 0.3 } }),
+    ],
   };
-  p.world.bgTop = '#1b1030'; p.world.bgBottom = '#040409';
-  p.lights = LIGHT_SETUPS.neon.lights.map((l) => newLight(l));
-  const a = newObject('primitive', { shape: 'knot', name: 'Torus knot' });
-  a.mode = 'floating'; a.height = 0.6; a.material = { ...a.material, preset: 'iridescent', ...pick(MATERIAL_PRESETS.iridescent) };
-  const b = newObject('primitive', { shape: 'sphere', name: 'Sphere', x: -2.2, z: 0.6, size: 0.8 });
-  b.material = { ...b.material, preset: 'chrome', ...pick(MATERIAL_PRESETS.chrome) };
-  const c = newObject('primitive', { shape: 'box', name: 'Cube', x: 2.2, z: -0.4, turn: 30, size: 0.8 });
-  c.material = { ...c.material, preset: 'neon', ...pick(MATERIAL_PRESETS.neon) };
-  c.motion.loop = { type: 'pulse', amount: 0.4, rate: 1, mods: {} };
-  b.motion.in = { type: 'drop', dur: 1.2, ease: 'bounce' };
-  p.objects = [a, b, c];
-  return p;
 }
-function pick(m) { const o = {}; for (const k of ['color', 'rough', 'glow']) if (m[k] !== undefined) o[k] = m[k]; return o; }
-export const presetValues = pick;
 
-// ---- store with undo ----
-export const state = { project: null, sel: null, tab: 'objects', t: 0 };
-const undoStack = [], redoStack = [];
-let lastSnap = null, saveTimer = null;
-const listeners = new Set();
-export const onChange = (fn) => listeners.add(fn);
-
-export function setProject(p) {
-  state.project = p; lastSnap = JSON.stringify(p); undoStack.length = 0; redoStack.length = 0;
-  emit('load');
-}
-// Call after any committed edit (slider release, button, etc.)
-export function commit() {
-  const s = JSON.stringify(state.project);
-  if (s === lastSnap) return;
-  undoStack.push(lastSnap); if (undoStack.length > 80) undoStack.shift();
-  redoStack.length = 0; lastSnap = s;
-  scheduleSave();
-}
-// Live edit (during drag): updates scene without an undo step.
-export function live() { emit('live'); }
-export function undo() {
-  if (!undoStack.length) return; redoStack.push(lastSnap); lastSnap = undoStack.pop();
-  state.project = JSON.parse(lastSnap); scheduleSave(); emit('load');
-}
-export function redo() {
-  if (!redoStack.length) return; undoStack.push(lastSnap); lastSnap = redoStack.pop();
-  state.project = JSON.parse(lastSnap); scheduleSave(); emit('load');
-}
-function scheduleSave() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => kvSet('project', JSON.stringify(state.project)).catch(() => {}), 600);
-}
-export function emit(kind) { for (const fn of listeners) fn(kind); }
+export const duration = (p) => (p.song && p.song.duration) || p.length;

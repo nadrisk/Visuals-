@@ -1,0 +1,126 @@
+// Small UI kit. Rows look like After Effects' Effect Controls: label on the left, control on the
+// right, blue "scrubby" numbers you can drag sideways (or tap to type).
+import { live, settle, commit } from '../core/state.js';
+
+export function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'class') e.className = v;
+    else if (k === 'style' && typeof v === 'object') Object.assign(e.style, v);
+    else if (v === true) e.setAttribute(k, '');
+    else e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(k));
+  return e;
+}
+
+export const row = (label, ...ctl) => el('div', { class: 'row' }, el('label', {}, label), el('div', { class: 'ctl' }, ...ctl));
+export const hint = (text) => el('p', { class: 'hint' }, text);
+export function section(title, ...kids) {
+  return el('section', { class: 'sec' }, title ? el('h4', {}, title) : null, ...kids);
+}
+export function button(label, onclick, cls = '') { return el('button', { class: 'btn ' + cls, onclick }, label); }
+
+const decimals = (step) => (String(step).split('.')[1] || '').length;
+
+// Number with a slider. Dragging the blue number works like After Effects.
+export function slider(label, get, set, { min = 0, max = 1, step = 0.01, unit = '' } = {}) {
+  const clamp = (v) => Math.min(max, Math.max(min, Math.round(v / step) * step));
+  const fmt = (v) => Number(v).toFixed(decimals(step)) + unit;
+  const range = el('input', { type: 'range', min, max, step, value: get() });
+  const num = el('span', { class: 'scrub', title: 'Drag sideways, or tap to type' }, fmt(get()));
+  const apply = (v) => { v = clamp(v); live(() => set(v)); range.value = v; num.textContent = fmt(v); };
+  range.addEventListener('input', () => apply(parseFloat(range.value)));
+  range.addEventListener('change', settle);
+  let drag = null;
+  num.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, v: get(), moved: false }; num.setPointerCapture(e.pointerId); });
+  num.addEventListener('pointermove', (e) => {
+    if (!drag) return; const dx = e.clientX - drag.x;
+    if (Math.abs(dx) > 3) drag.moved = true;
+    if (drag.moved) apply(drag.v + (dx / 180) * (max - min) * (e.shiftKey ? 0.1 : 1));
+  });
+  num.addEventListener('pointerup', () => {
+    if (drag && !drag.moved) {
+      const inp = el('input', { type: 'number', value: get(), step, class: 'num-edit' });
+      num.replaceWith(inp); inp.focus(); inp.select();
+      const done = () => { const v = parseFloat(inp.value); if (!isNaN(v)) { apply(v); settle(); } inp.replaceWith(num); };
+      inp.addEventListener('blur', done); inp.addEventListener('keydown', (e) => e.key === 'Enter' && inp.blur());
+    } else settle();
+    drag = null;
+  });
+  return row(label, range, num);
+}
+
+export function seg(label, options, get, set) {
+  const wrap = el('div', { class: 'seg' });
+  for (const [val, text] of options) {
+    wrap.append(el('button', { class: get() === val ? 'on' : '', onclick: () => commit(() => set(val)) }, text));
+  }
+  return label ? row(label, wrap) : wrap;
+}
+
+export function tiles(options, get, set) {
+  return el('div', { class: 'tiles' }, ...options.map(([key, o]) =>
+    el('button', { class: 'tile' + (get() === key ? ' on' : ''), onclick: () => commit(() => set(key)) },
+      el('i', { style: { background: o.swatch } }), el('span', {}, o.label))));
+}
+
+export function color(label, get, set) {
+  const inp = el('input', { type: 'color', value: get() });
+  inp.addEventListener('input', () => live(() => set(inp.value)));
+  inp.addEventListener('change', settle);
+  return row(label, inp);
+}
+
+export function toggle(label, get, set) {
+  const inp = el('input', { type: 'checkbox', class: 'switch', checked: !!get() });
+  inp.addEventListener('change', () => commit(() => set(inp.checked)));
+  return row(label, inp);
+}
+
+export function select(label, options, get, set) {
+  const s = el('select', {}, ...options.map(([v, t]) => el('option', { value: v, selected: v === get() }, t)));
+  s.addEventListener('change', () => commit(() => set(s.value)));
+  return row(label, s);
+}
+
+export function textInput(label, get, set, { multiline = false } = {}) {
+  const inp = el(multiline ? 'textarea' : 'input', { value: get(), rows: multiline ? 2 : null });
+  if (multiline) inp.value = get();
+  inp.addEventListener('change', () => commit(() => set(inp.value)));
+  return row(label, inp);
+}
+
+// Turn dial: drag around the circle. Snaps to 15° unless "free" is on.
+export function dial(label, get, set, { snap = () => true } = {}) {
+  const S = 64, c = el('canvas', { width: S * 2, height: S * 2, class: 'dial', style: { width: S + 'px', height: S + 'px' } });
+  const num = el('span', { class: 'scrub' });
+  const draw = () => {
+    const g = c.getContext('2d'), a = (get() * Math.PI) / 180;
+    g.clearRect(0, 0, S * 2, S * 2);
+    g.lineWidth = 4; g.strokeStyle = '#3a3a3a'; g.beginPath(); g.arc(S, S, S - 8, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = '#2d8ceb'; g.lineWidth = 6; g.beginPath(); g.moveTo(S, S); g.lineTo(S + Math.sin(a) * (S - 14), S - Math.cos(a) * (S - 14)); g.stroke();
+    g.fillStyle = '#2d8ceb'; g.beginPath(); g.arc(S, S, 6, 0, Math.PI * 2); g.fill();
+    num.textContent = Math.round(get()) + '°';
+  };
+  const at = (e) => {
+    const r = c.getBoundingClientRect();
+    let deg = (Math.atan2(e.clientX - r.left - r.width / 2, -(e.clientY - r.top - r.height / 2)) * 180) / Math.PI;
+    if (snap()) deg = Math.round(deg / 15) * 15;
+    live(() => set(deg)); draw();
+  };
+  let on = false;
+  c.addEventListener('pointerdown', (e) => { on = true; c.setPointerCapture(e.pointerId); at(e); });
+  c.addEventListener('pointermove', (e) => on && at(e));
+  c.addEventListener('pointerup', () => { on = false; settle(); });
+  draw();
+  return row(label, c, num);
+}
+
+export function fileButton(label, accept, multiple, onfiles, cls = '') {
+  const inp = el('input', { type: 'file', accept, multiple, style: { display: 'none' } });
+  inp.addEventListener('change', () => { if (inp.files.length) onfiles([...inp.files]); inp.value = ''; });
+  return el('label', { class: 'btn ' + cls }, label, inp);
+}

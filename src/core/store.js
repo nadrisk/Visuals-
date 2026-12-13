@@ -2,7 +2,7 @@
 let dbp;
 function db() {
   if (!dbp) dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('nadrisk-visuals', 1);
+    const r = indexedDB.open('nv-studio', 1);
     r.onupgradeneeded = () => { r.result.createObjectStore('kv'); r.result.createObjectStore('assets'); };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
