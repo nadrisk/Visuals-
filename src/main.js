@@ -1,7 +1,9 @@
 import './style.css';
-import { state, setProject, newProject, onChange, undo, redo, commit, live, settle, quiet, selected, selectedCue, uid, duration, upgrade, SCHEMA } from './core/state.js';
+import { state, setProject, newProject, onChange, undo, redo, commit, live, settle, quiet, selected, selectedCue, selectedEvent, uid, duration, upgrade, SCHEMA } from './core/state.js';
 import { kvGet, kvSet, assetGet, assetSet, assetClear } from './core/store.js';
-import { audio, loadSong, clearSong, detectTempo, play, stop, playhead, FR } from './core/audio.js';
+import { audio, loadSong, clearSong, detectTempo, play, stop, playhead, findHits, FR } from './core/audio.js';
+import { newLightEvent } from './scene/rhythm.js';
+import { MOODS } from './scene/lights.js';
 import { newCue, sortedCues, snapTime, cameraState, autoCues, LENSES } from './scene/camera.js';
 import { World, ASPECTS } from './scene/world.js';
 import { separate } from './scene/objects.js';
@@ -61,7 +63,8 @@ const ctx = {
     const p = state.project, t = Math.min(duration(p), snapTime(p, state.t));
     const same = p.cues.find((c) => Math.abs(c.t - t) < 0.02);
     if (same) { ctx.selectCue(same.id); return; }
-    const c = newCue(t, { name: 'Cue ' + (p.cues.length + 1), ...viewAt(t) });
+    const prev = sortedCues(p).filter((q) => q.t <= t).pop();
+    const c = newCue(t, { name: 'Cue ' + (p.cues.length + 1), ...viewAt(t), rhythm: { ...((prev && prev.rhythm) || p.rig.base) } });
     commit((q) => { q.cues.push(c); });
     ctx.selectCue(c.id); setTime(t);
   },
@@ -90,6 +93,30 @@ const ctx = {
   deleteCue() {
     const c = selectedCue(); if (!c) return;
     commit((q) => { q.cues = q.cues.filter((x) => x.id !== c.id); }); ctx.selectCue(null);
+  },
+  // ---- light events ----
+  selectEvent(id) {
+    state.ev = id;
+    if (id && state.tab !== 'light') { state.tab = 'light'; showTab(); } else refreshPanel();
+  },
+  addEvent(type = 'hit') {
+    const p = state.project, beat = p.song ? 60 / p.song.bpm : 0.5;
+    const t = Math.min(duration(p), snapTime({ ...p, cam: { ...p.cam, snap: p.cam.snap === 'off' ? 'off' : 'beat' } }, state.t));
+    const dur = { hit: 1, flash: 0.5, fadein: 4, fadeout: 4, swell: 8, burst: 2, hits: 8, blackout: 1 }[type] * beat;
+    const pos = type === 'flash' || type === 'burst' ? 'front' : type === 'hits' ? 'rig' : 'back';
+    const pal = (MOODS[p.look.mood] || MOODS.studio).rig;
+    const e = newLightEvent(t, { type, dur, pos, color: pal[p.lightEvents.length % pal.length] });
+    commit((q) => { q.lightEvents.push(e); });
+    ctx.selectEvent(e.id);
+  },
+  duplicateEvent() {
+    const e = selectedEvent(); if (!e) return;
+    const d = { ...e, id: uid(), t: Math.min(duration(state.project), e.t + e.dur) };
+    commit((q) => { q.lightEvents.push(d); }); ctx.selectEvent(d.id);
+  },
+  deleteEvent() {
+    const e = selectedEvent(); if (!e) return;
+    commit((q) => { q.lightEvents = q.lightEvents.filter((x) => x.id !== e.id); }); ctx.selectEvent(null);
   },
   estimate: () => paused(() => estimate(world, state.project)),
   renderVideo: () => doRenderVideo(),
@@ -193,9 +220,11 @@ document.addEventListener('keydown', (e) => {
   else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); ctx.duplicate(); }
   else if (e.key === 'Delete' || e.key === 'Backspace') {
     if (state.tab === 'timeline' && state.cue) { e.preventDefault(); ctx.deleteCue(); }
+    else if (state.tab === 'light' && state.ev) { e.preventDefault(); ctx.deleteEvent(); }
     else if (state.sel) { e.preventDefault(); ctx.remove(); }
   }
   else if (!mod && e.key.toLowerCase() === 'm') ctx.addCue();
+  else if (!mod && e.key.toLowerCase() === 'l') ctx.addEvent('hit');
   else if (!mod && e.key.toLowerCase() === 'j') ctx.stepCue(-1);
   else if (!mod && e.key.toLowerCase() === 'k') ctx.stepCue(1);
   else if (e.key === 'Home') setTime(0);
@@ -280,7 +309,7 @@ function showResult(blob, type, ext, peek = false) {
 }
 
 // ---------- render loop (auto lowers preview resolution when the device struggles) ----------
-let frameTimes = [], boost = 1, lastCheck = performance.now(), lastUi = 0;
+let frameTimes = [], boost = 1, lastCheck = performance.now(), lastUi = 0, activeCue = '';
 world.stage.engine.runRenderLoop(() => {
   if (exporting || !state.project) return;
   const now = performance.now();
@@ -302,11 +331,24 @@ world.stage.engine.runRenderLoop(() => {
   }
   timeLabel.textContent = `${fmtTime(state.t)} / ${fmtTime(duration(state.project))}`;
   timeline.draw();
-  if (now - lastUi > 120) { lastUi = now; for (const fn of ticks) if (fn !== timeline.draw) fn(); }
+  if (now - lastUi > 120) {
+    lastUi = now; for (const fn of ticks) if (fn !== timeline.draw) fn();
+    // the Light tab edits the rhythm of the cue under the playhead: follow it
+    const active = sortedCues(state.project).filter((c) => c.t <= state.t + 1e-3).pop();
+    const id = active ? active.id : '';
+    if (id !== activeCue) { activeCue = id; if (state.tab === 'light' && !panelEl.contains(document.activeElement)) refreshPanel(); }
+  }
 });
 
 // ---------- state events ----------
+let hitsSig = '';
+function refreshHits() {
+  const sig = audio.curves ? JSON.stringify(state.project.rig.sens) + (state.project.song && state.project.song.asset) : '';
+  if (sig === hitsSig) return; hitsSig = sig;
+  audio.hits = audio.curves ? findHits(state.project.rig.sens) : null;
+}
 onChange(async (kind) => {
+  refreshHits();
   if (kind === 'live') return; // the render loop picks up live changes by itself
   if (!state.project.objects.find((o) => o.id === state.sel)) state.sel = null;
   await world.sync(state.project);
@@ -314,6 +356,7 @@ onChange(async (kind) => {
   orbitBtn.classList.toggle('on', state.project.view.orbit);
   orbitBtn.hidden = state.project.cues.length > 0;
   if (state.cue && !selectedCue()) state.cue = null;
+  if (state.ev && !selectedEvent()) state.ev = null;
   layout(); refreshPanel(); reportErrors();
 });
 

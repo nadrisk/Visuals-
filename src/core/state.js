@@ -4,7 +4,9 @@ import { kvSet } from './store.js';
 
 export const SCHEMA = 'studio-1';
 
-export const state = { project: null, sel: null, cue: null, tab: 'scene', t: 0 };
+const defaultRig = () => ({ preset: 'halo', haze: 0.3, glow: 0.4, flashSafe: true, sens: { kick: 0.5, snare: 0.5, hats: 0.5 }, base: { mode: 'pulse', trigger: 'kick', level: 0.8 } });
+
+export const state = { project: null, sel: null, cue: null, ev: null, tab: 'scene', t: 0 };
 
 let listeners = [];
 let undoStack = [], redoStack = [], pending = null, saveTimer = null;
@@ -85,6 +87,8 @@ export function newProject() {
     view: { az: 35, elev: 12, orbit: true }, // preview camera when there are no cues
     cues: [],
     cam: { snap: 'bar', loop: false, drift: 1.5 },
+    rig: defaultRig(),
+    lightEvents: [],
     look: { mood: 'studio', keyAngle: -40, keyHeight: 45, brightness: 1, rim: 1, softness: 0.5 },
     world: { bg: 'gradient', bgTop: '#3b3946', bgBottom: '#0e0d12', floor: 'gloss', floorColor: '#1b1a21', plinthColor: '#dcd8e2' },
     export: { mode: 'fast', res: 1080, fps: 30, audio: true },
@@ -102,6 +106,9 @@ export const duration = (p) => (p.song && p.song.duration) || p.length;
 export function upgrade(p) {
   p.cues = p.cues || [];
   p.cam = { snap: 'bar', loop: false, drift: 1.5, ...p.cam };
+  p.rig = { ...defaultRig(), ...p.rig };
+  p.lightEvents = p.lightEvents || [];
   return p;
 }
+export const selectedEvent = () => state.project && state.project.lightEvents.find((e) => e.id === state.ev);
 export const selectedCue = () => state.project && state.project.cues.find((c) => c.id === state.cue);

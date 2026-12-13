@@ -12,7 +12,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 button, select, input, textarea { font: inherit; color: inherit; }
 
 #app { height: 100dvh; display: grid; padding-top: var(--safe-t);
-  grid-template-rows: 44px auto 40px 64px minmax(0, 1fr);
+  grid-template-rows: 44px auto 40px 100px minmax(0, 1fr);
   grid-template-areas: "top" "stage" "transport" "timeline" "side"; }
 #topbar { grid-area: top; display: flex; align-items: center; justify-content: space-between; padding: 0 10px;
   background: var(--panel); border-bottom: 1px solid var(--line); }
@@ -50,7 +50,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
 #panel { flex: 1; overflow-y: auto; padding: 10px 12px 24px; -webkit-overflow-scrolling: touch; }
 
 @media (min-width: 900px) {
-  #app { grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: 40px minmax(0, 1fr) 36px 120px;
+  #app { grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: 40px minmax(0, 1fr) 36px 160px;
     grid-template-areas: "top top" "stage side" "transport side" "timeline timeline"; }
   #side { flex-direction: column; border-left: 1px solid var(--line); }
   #tabs { grid-template-columns: repeat(5, 1fr); border-top: 0; border-bottom: 1px solid var(--line); padding: 0; background: var(--panel); }
@@ -120,3 +120,8 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .box canvas, .box video, .box img { width: 100%; border-radius: 8px; background: #000; }
 progress { width: 100%; accent-color: var(--accent); }
 #toast { position: fixed; left: 50%; top: 56px; transform: translateX(-50%); background: #000d; color: #fff; padding: 8px 14px; border-radius: 10px; z-index: 20; font-size: 13px; max-width: 90vw; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.chip2 { background: var(--panel2); border: 1px solid #3a3a3a; border-radius: 14px; padding: 5px 11px; font-size: 12px; cursor: pointer; color: var(--text); }
+.chip2:hover { background: #333; }
+.chip2.on { background: var(--accent); border-color: var(--accent); color: #fff; }

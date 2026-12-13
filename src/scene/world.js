@@ -2,7 +2,10 @@
 // time, so preview and export always match.
 import { Stage } from './stage.js';
 import { Objects } from './objects.js';
-import { Lights } from './lights.js';
+import { Lights, MOODS } from './lights.js';
+import { Rig } from './rig.js';
+import { evalLight } from './rhythm.js';
+import { audio } from '../core/audio.js';
 import { placeCamera } from './camera.js';
 import { duration } from '../core/state.js';
 
@@ -13,6 +16,7 @@ export class World {
     this.stage = new Stage(canvas);
     this.objects = new Objects(this.stage);
     this.lights = new Lights(this.stage);
+    this.rig = new Rig(this.stage);
     this.stage.casters = () => this.objects.casters();
     this.objects.onChange = () => { this.lights.setCasters(this.objects.casters()); this.stage.refreshMirror(); };
   }
@@ -27,9 +31,13 @@ export class World {
   frame(project, t, aspect) {
     this.stage.syncWorld(project.world);
     this.objects.evaluate(project);
-    const b = this.objects.bounds(project);
-    this.lights.update(project.look, b);
+    const b = this.objects.bounds(project), mood = MOODS[project.look.mood] || MOODS.studio, s = project.song;
+    this.rig.build(project.rig.preset, b.C, b.R);
+    const L = evalLight(project, t, { hits: audio.hits, bpm: s ? s.bpm : 120, offset: s ? s.offset : 0 }, this.rig.fixtures.length, mood.rig);
+    this.lights.update(project.look, b, L.dim);
     this.camera(project, b, t, aspect);
+    this.rig.update(L, b, project.rig.haze, this.stage.camera, project.world.bgBottom);
+    this.light = L;
   }
 
   camera(project, b, t, aspect) {

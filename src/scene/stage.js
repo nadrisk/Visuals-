@@ -21,6 +21,8 @@ export class Stage {
     this.engine.setHardwareScalingLevel(this.baseScale);
     const scene = (this.scene = new Scene(this.engine));
     scene.skipPointerMovePicking = true;
+    // key, rim, fill + 2 rig washes + front + back
+    scene.onNewMaterialAddedObservable.add((m) => { if ('maxSimultaneousLights' in m) m.maxSimultaneousLights = 8; });
     scene.clearColor = new Color4(0, 0, 0, 1);
 
     const cam = (this.camera = new FreeCamera('cam', new Vector3(0, 2, -8), scene));

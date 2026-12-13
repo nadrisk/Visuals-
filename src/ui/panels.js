@@ -1,7 +1,9 @@
 // The five tabs: Scene, Surface, Light, Timeline, Export.
 import { el, row, hint, section, button, slider, seg, tiles, color, toggle, select, textInput, dial, fileButton } from './dom.js';
 import { floorPad } from './floorpad.js';
-import { state, commit, selected, selectedCue, newObject, uid, duration } from '../core/state.js';
+import { state, commit, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
+import { RHYTHMS, RHYTHM_HINT, TRIGGERS, EVENT_TYPES, POSITIONS } from '../scene/rhythm.js';
+import { RIGS } from '../scene/rig.js';
 import { sortedCues, snapTime, TRANSITIONS, HEIGHTS } from '../scene/camera.js';
 import { audio, detectTempo } from '../core/audio.js';
 import { assetSet } from '../core/store.js';
@@ -120,20 +122,71 @@ export function surfacePanel() {
 }
 
 // ---------- Light ----------
-export function lightPanel() {
-  const L = state.project.look;
-  return [
+export function lightPanel(ctx) {
+  const p = state.project, L = p.look, rig = p.rig;
+  const out = [
     section('Mood',
-      tiles(Object.entries(MOODS), () => L.mood, (v) => { L.mood = v; Object.assign(state.project.world, MOODS[v].world); }),
-      hint('Picking a mood also sets matching background and floor colors. Change them after in Surface.')),
+      tiles(Object.entries(MOODS), () => L.mood, (v) => { L.mood = v; Object.assign(p.world, MOODS[v].world); }),
+      hint('Picking a mood also sets matching background, floor and rig colors.')),
     section('Key light',
       dial('Direction', () => L.keyAngle, (v) => { L.keyAngle = v; }, { snap: () => false }),
       slider('Height', () => L.keyHeight, (v) => { L.keyHeight = v; }, { min: 10, max: 85, step: 1, unit: '°' }),
       slider('Brightness', () => L.brightness, (v) => { L.brightness = v; }, { min: 0.2, max: 2, step: 0.01 }),
       slider('Rim light', () => L.rim, (v) => { L.rim = v; }, { min: 0, max: 2, step: 0.01 }),
       slider('Softness', () => L.softness, (v) => { L.softness = v; }, { min: 0, max: 1, step: 0.01 })),
+    section('Rig',
+      tiles(Object.entries(RIGS), () => rig.preset, (v) => { rig.preset = v; }),
+      slider('Haze', () => rig.haze, (v) => { rig.haze = v; }, { min: 0, max: 1, step: 0.01 }),
+      slider('Snap ↔ Glow', () => rig.glow, (v) => { rig.glow = v; }, { min: 0, max: 1, step: 0.01 }),
+      toggle('Flash-safe', () => rig.flashSafe, (v) => { rig.flashSafe = v; }),
+      hint('Flash-safe keeps strobes and bursts to 3 flashes per second or slower.')),
   ];
+  // rhythm: belongs to the cue playing now (or the whole song without cues)
+  const cue = sortedCues(p).filter((c) => c.t <= state.t + 1e-3).pop() || sortedCues(p)[0];
+  const R = cue ? (cue.rhythm || rig.base) : rig.base;
+  const setR = (fn) => (v) => { if (cue && !cue.rhythm) cue.rhythm = { ...rig.base }; fn(cue ? cue.rhythm : rig.base, v); };
+  out.push(section(cue ? `Rhythm · cue ${cue.name} (${fmtTime(cue.t)})` : 'Rhythm · whole song',
+    el('div', { class: 'chips' }, ...RHYTHMS.map(([k, label]) =>
+      el('button', { class: 'chip2' + (R.mode === k ? ' on' : ''), onclick: () => commit(() => setR((r, v) => { r.mode = v; })(k)) }, label))),
+    hint(RHYTHM_HINT[R.mode]),
+    ['hold', 'off', 'build'].includes(R.mode) ? null : seg('On', TRIGGERS, () => R.trigger, setR((r, v) => { r.trigger = v; })),
+    R.mode === 'off' ? null : slider('Level', () => R.level, setR((r, v) => { r.level = v; }), { min: 0, max: 1.5, step: 0.01 }),
+    cue ? hint('Each cue has its own rhythm. Move the playhead to another cue to set its rhythm.') : hint('Add cues on the Timeline to change the rhythm per section.')));
+  if (p.song) out.push(section('Hit detection',
+    slider('Kick', () => rig.sens.kick, (v) => { rig.sens.kick = v; }, { min: 0, max: 1, step: 0.01 }),
+    slider('Snare', () => rig.sens.snare, (v) => { rig.sens.snare = v; }, { min: 0, max: 1, step: 0.01 }),
+    slider('Hats', () => rig.sens.hats, (v) => { rig.sens.hats = v; }, { min: 0, max: 1, step: 0.01 }),
+    hint('Higher = catches quieter hits. The ticks under the light lane show what the lights will react to.')));
+  out.push(...eventSections(ctx));
+  return out;
 }
+
+function eventSections(ctx) {
+  const p = state.project, e = selectedEvent(), out = [];
+  out.push(section('Light events',
+    hint('Your own hits, flashes and fades, placed at the playhead. Drag them on the timeline; drag the right edge to lengthen.'),
+    el('div', { class: 'chips' }, ...EVENT_TYPES.map(([k, label]) => el('button', { class: 'chip2', onclick: () => ctx.addEvent(k) }, '＋ ' + label))),
+    p.lightEvents.length ? el('div', { class: 'layers' }, ...[...p.lightEvents].sort((a, b) => a.t - b.t).map((x) =>
+      el('div', { class: 'layer' + (x.id === state.ev ? ' on' : ''), onclick: () => { ctx.selectEvent(x.id); ctx.setTime(x.t); } },
+        el('i', { style: { color: x.type === 'blackout' ? '#666' : x.color } }, '■'),
+        el('span', {}, `${fmtTime(x.t)}  ${EVENT_LABEL[x.type]}`), el('small', {}, POS_LABEL[x.pos])))) : null));
+  if (!e) return out;
+  const bpm = p.song ? p.song.bpm : 120, beat = 60 / bpm;
+  out.push(section(`Event · ${EVENT_LABEL[e.type]}`,
+    select('Type', EVENT_TYPES, () => e.type, (v) => { e.type = v; }),
+    e.type === 'blackout' ? null : seg('Where', POSITIONS, () => e.pos, (v) => { e.pos = v; }),
+    slider('Start', () => e.t, (v) => { e.t = v; }, { min: 0, max: duration(p), step: 0.01, unit: ' s' }),
+    slider('Length', () => e.dur / beat, (v) => { e.dur = Math.max(0.05, v * beat); }, { min: 0.25, max: 32, step: 0.25, unit: ' beats' }),
+    e.type === 'blackout' ? null : color('Color', () => e.color, (v) => { e.color = v; }),
+    slider(e.type === 'blackout' ? 'Darkness' : 'Intensity', () => e.intensity, (v) => { e.intensity = v; }, { min: 0, max: e.type === 'blackout' ? 1 : 2, step: 0.01 }),
+    slider('Softness', () => e.soft, (v) => { e.soft = v; }, { min: 0, max: 1, step: 0.01 }),
+    e.type === 'burst' ? seg('Rate', [[1, '1/4'], [2, '1/8'], [4, '1/16']], () => e.rate, (v) => { e.rate = v; }) : null,
+    e.type === 'hits' ? seg('On', TRIGGERS.slice(0, 4), () => e.trigger, (v) => { e.trigger = v; }) : null,
+    el('div', { class: 'btns' }, button('Duplicate', () => ctx.duplicateEvent()), button('Delete', () => ctx.deleteEvent(), 'danger'))));
+  return out;
+}
+const EVENT_LABEL = Object.fromEntries(EVENT_TYPES);
+const POS_LABEL = { front: 'front', back: 'back', rig: 'rig' };
 
 // ---------- Timeline ----------
 export function timelinePanel(ctx) {

@@ -1,12 +1,17 @@
 // Timeline strip under the viewer. Phone: CapCut style, the playhead stays in the middle and the
 // song scrolls under it. Mac: the whole song fits the width, like Premiere / After Effects.
-// Lanes: ruler (bars) · cues (diamonds, drag to move) · waveform.
+// Lanes: ruler (bars) · cues (diamonds, drag to move) · light events (blocks: drag to move, drag the
+// right edge to resize) · kick / snare / hats ticks · waveform.
 import { audio, FR } from '../core/audio.js';
 import { state, duration, live, settle } from '../core/state.js';
 import { snapTime, sortedCues } from '../scene/camera.js';
 
+const EV_MARK = { hit: '▲', flash: '■', fadein: '◢', fadeout: '◣', swell: '◆', burst: '⁞', hits: '♪', blackout: '●' };
+const LANE_COL = { kick: '#ff9a3c', snare: '#ff5fa8', hats: '#4fd6ff' };
+
 const PX_PER_SEC = 36; // phone zoom
-const RULER = 16, CUE_H = 22;
+const RULER = 16, CUE_H = 22, EV_H = 18, TR_H = 15;
+const EV_Y = RULER + CUE_H, TR_Y = EV_Y + EV_H, WAVE_Y = TR_Y + TR_H;
 const TRANS_MARK = { glide: '', cut: '|', push: '»' };
 
 export function mountTimeline(canvas, ctx) {
@@ -30,7 +35,8 @@ export function mountTimeline(canvas, ctx) {
     g.fillStyle = '#141414'; g.fillRect(0, 0, W, H);
     g.fillStyle = '#1d1d1d'; g.fillRect(0, 0, W, RULER);
     g.fillStyle = '#181818'; g.fillRect(0, RULER, W, CUE_H);
-    g.fillStyle = '#1a1a1a'; g.fillRect(Math.max(0, X(0)), RULER + CUE_H, Math.min(W, X(D)) - Math.max(0, X(0)), H - RULER - CUE_H);
+    g.fillStyle = '#161616'; g.fillRect(0, EV_Y, W, EV_H + TR_H);
+    g.fillStyle = '#1a1a1a'; g.fillRect(Math.max(0, X(0)), WAVE_Y, Math.min(W, X(D)) - Math.max(0, X(0)), H - WAVE_Y);
     // grid
     g.font = '10px system-ui'; g.textAlign = 'left';
     if (song && song.bpm) {
@@ -47,7 +53,7 @@ export function mountTimeline(canvas, ctx) {
       for (let t = 0; t <= D; t += step) { const x = X(t); g.fillStyle = '#333'; g.fillRect(Math.round(x), 4, 1, H); g.fillStyle = '#8a8a8a'; g.fillText(t + 's', x + 3, 12); }
     }
     // waveform
-    const c = audio.curves, top = RULER + CUE_H;
+    const c = audio.curves, top = WAVE_Y;
     if (c) {
       const mid = top + (H - top) / 2, amp = (H - top) / 2 - 3, end = Math.min(W, Math.ceil(X(D)));
       g.fillStyle = '#3d7fc2';
@@ -74,7 +80,24 @@ export function mountTimeline(canvas, ctx) {
       g.fillStyle = on ? '#fff' : '#9a9a9a'; g.font = (on ? '600 ' : '') + '10px system-ui';
       const label = TRANS_MARK[q.trans] + q.name;
       if (on || g.measureText(label).width < room) g.fillText(label, x + 9, cy + 3.5);
-      if (on) { g.fillStyle = '#4aa3ff55'; g.fillRect(Math.round(x), RULER + CUE_H, 1, H); }
+      if (on) { g.fillStyle = '#4aa3ff55'; g.fillRect(Math.round(x), EV_Y, 1, H); }
+    });
+    // light events
+    for (const e of p.lightEvents) {
+      const x0e = X(e.t), x1e = Math.max(x0e + 8, X(e.t + e.dur)); if (x1e < 0 || x0e > W) continue;
+      const on = e.id === state.ev;
+      g.globalAlpha = on ? 0.95 : 0.6; g.fillStyle = e.type === 'blackout' ? '#000' : e.color;
+      g.fillRect(x0e, EV_Y + 2, x1e - x0e, EV_H - 4);
+      g.globalAlpha = 1; g.strokeStyle = on ? '#4aa3ff' : '#00000088'; g.lineWidth = on ? 2 : 1;
+      g.strokeRect(x0e + 0.5, EV_Y + 2.5, x1e - x0e - 1, EV_H - 5);
+      if (x1e - x0e > 14) { g.fillStyle = e.type === 'blackout' ? '#aaa' : '#000c'; g.font = '9px system-ui'; g.textAlign = 'left'; g.fillText(EV_MARK[e.type] + (e.pos === 'front' ? 'F' : e.pos === 'back' ? 'B' : 'R'), x0e + 3, EV_Y + 12.5); }
+    }
+    // transients
+    const hits = audio.hits;
+    if (hits) ['kick', 'snare', 'hats'].forEach((k, row) => {
+      g.fillStyle = LANE_COL[k]; const y = TR_Y + 1 + row * 5, t0 = (0 - x0) / pps, t1 = (W - x0) / pps;
+      for (const h of hits[k]) { if (h.t < t0) continue; if (h.t > t1) break; g.globalAlpha = 0.35 + 0.65 * h.v; g.fillRect(Math.round(X(h.t)), y, 1.5, 4); }
+      g.globalAlpha = 1;
     });
     // playhead
     const px = X(state.t);
@@ -90,10 +113,23 @@ export function mountTimeline(canvas, ctx) {
     for (const q of state.project.cues) { const d = Math.abs(x0 + q.t * pps - x); if (d < bd) { bd = d; best = q; } }
     return best;
   }
+  function eventAt(e) {
+    const r = canvas.getBoundingClientRect(), y = e.clientY - r.top, x = e.clientX - r.left;
+    if (y < EV_Y || y > EV_Y + EV_H) return null;
+    const { pps, x0 } = geometry();
+    for (const ev of [...state.project.lightEvents].reverse()) {
+      const a = x0 + ev.t * pps, b = Math.max(a + 8, x0 + (ev.t + ev.dur) * pps);
+      if (x >= a - 4 && x <= b + 4) return { ev, edge: x > b - 7 && b - a > 14 };
+    }
+    return null;
+  }
+  const evSnap = (t) => { const p = state.project; return p.cam.snap === 'off' ? Math.max(0, t) : snapTime({ ...p, cam: { ...p.cam, snap: 'beat' } }, t); };
   canvas.addEventListener('pointerdown', (e) => {
     canvas.setPointerCapture(e.pointerId);
     const q = cueAt(e);
     if (q) { ctx.selectCue(q.id); drag = { cue: q.id, x: e.clientX, t0: q.t, moved: false }; return; }
+    const hit = eventAt(e);
+    if (hit) { ctx.selectEvent(hit.ev.id); drag = { ev: hit.ev.id, edge: hit.edge, x: e.clientX, t0: hit.ev.t, d0: hit.ev.dur, moved: false }; return; }
     drag = { x: e.clientX, t: state.t };
     if (!centered()) seek(e);
   });
@@ -106,9 +142,18 @@ export function mountTimeline(canvas, ctx) {
       const t = Math.min(D, snapTime(state.project, drag.t0 + (e.clientX - drag.x) / pps));
       live((p) => { const q = p.cues.find((c) => c.id === drag.cue); if (q) q.t = t; });
       if (!centered()) ctx.setTime(t);
+    } else if (drag.ev) {
+      if (Math.abs(e.clientX - drag.x) < 4 && !drag.moved) return;
+      drag.moved = true;
+      const { pps } = geometry(), dt = (e.clientX - drag.x) / pps;
+      live((p) => {
+        const ev = p.lightEvents.find((x) => x.id === drag.ev); if (!ev) return;
+        if (drag.edge) ev.dur = Math.max(0.05, evSnap(drag.t0 + drag.d0 + dt) - ev.t);
+        else ev.t = Math.min(duration(p), evSnap(drag.t0 + dt));
+      });
     } else seek(e);
   });
-  canvas.addEventListener('pointerup', () => { if (drag && drag.cue && drag.moved) settle(); drag = null; });
+  canvas.addEventListener('pointerup', () => { if (drag && (drag.cue || drag.ev) && drag.moved) settle(); drag = null; });
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); ctx.setTime(state.t + (e.deltaX || e.deltaY) * 0.01); }, { passive: false });
   function seek(e) {
     const r = canvas.getBoundingClientRect(), { pps, x0 } = geometry();

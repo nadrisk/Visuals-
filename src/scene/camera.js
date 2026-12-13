@@ -186,17 +186,17 @@ export function autoCues(project, curves, FR) {
   }
   picked.sort((x, y) => x.b - y.b);
   const LOOKS = {
-    intro: { trans: 'glide', elev: 10, dist: 0.9, lens: 'normal' },
-    build: { trans: 'glide', elev: 28, dist: 0.6, lens: 'normal' },
-    drop: { trans: 'push', elev: 4, dist: 0.45, lens: 'wide' },
-    break: { trans: 'cut', elev: 60, dist: 0.8, lens: 'tele' },
-    part: { trans: 'glide', elev: 16, dist: 0.65, lens: 'normal' },
+    intro: { trans: 'glide', elev: 10, dist: 0.9, lens: 'normal', rhythm: { mode: 'hold', trigger: 'beat', level: 0.3 } },
+    build: { trans: 'glide', elev: 28, dist: 0.6, lens: 'normal', rhythm: { mode: 'build', trigger: 'beat', level: 0.9 } },
+    drop: { trans: 'push', elev: 4, dist: 0.45, lens: 'wide', rhythm: { mode: 'slam', trigger: 'kick', level: 1 } },
+    break: { trans: 'cut', elev: 60, dist: 0.8, lens: 'tele', rhythm: { mode: 'hold', trigger: 'beat', level: 0.12 } },
+    part: { trans: 'glide', elev: 16, dist: 0.65, lens: 'normal', rhythm: { mode: 'chase', trigger: 'kick', level: 0.8 } },
   };
   const visible = project.objects.filter((o) => !o.hidden).sort((a, b) => b.size - a.size);
   const out = [newCue(s.offset, { name: 'Intro', az: -35, ...LOOKS.intro })];
   let az = -35, drops = 0, parts = 0;
   for (const c of picked) {
-    const look = { ...LOOKS[c.kind] };
+    const look = { ...LOOKS[c.kind], rhythm: { ...LOOKS[c.kind].rhythm } };
     if (c.kind === 'part' && parts++ % 2) { look.elev = 30; look.dist = 0.5; }
     az += c.kind === 'drop' ? 110 : c.kind === 'break' ? 160 : 55;
     const focus = c.kind === 'drop' && visible.length > 1 && drops++ % 2 ? visible[(drops >> 1) % visible.length].id : 'scene';

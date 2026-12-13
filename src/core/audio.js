@@ -5,6 +5,7 @@ export const FR = 60; // analysis frames per second
 export const audio = {
   ctx: null, buffer: null,
   curves: null, // { level, bass, mid, high, levelRaw, bassRaw } Float32Array @ FR
+  hits: null, // { kick, snare, hats } from findHits()
   playing: false, src: null, startedAt: 0, playFrom: 0,
 };
 
@@ -47,7 +48,7 @@ export async function loadSong(blob) {
   audio.curves = { level: normalize(level), bass: normalize(bass), mid: normalize(mid), high: normalize(high), levelRaw, bassRaw };
   return buffer.duration;
 }
-export function clearSong() { stop(); audio.buffer = null; audio.curves = null; }
+export function clearSong() { stop(); audio.buffer = null; audio.curves = null; audio.hits = null; }
 
 // ---- Tempo + first beat (autocorrelation of a smoothed onset curve, checked over 1/2/4/8 beats) ----
 export function detectTempo() {
@@ -102,4 +103,24 @@ export function sliceSong(t0, t1) {
   const out = new AudioBuffer({ length: e - a, sampleRate: sr, numberOfChannels: b.numberOfChannels });
   for (let c = 0; c < b.numberOfChannels; c++) out.copyToChannel(b.getChannelData(c).subarray(a, e), c);
   return out;
+}
+
+// ---- Transients: kick (low), snare / clap (mid), hats / percussion (high) ----
+// Onset = a sharp rise above the recent average. Sensitivity 0..1 lowers the threshold.
+// Returns { kick: [{t, v}], snare: [...], hats: [...] } in seconds, strength v 0..1.
+export function findHits(sens = { kick: 0.5, snare: 0.5, hats: 0.5 }) {
+  const c = audio.curves; if (!c) return { kick: [], snare: [], hats: [] };
+  const band = (x, s, minGap) => {
+    const out = [], n = x.length; let avg = 0, last = -1e9;
+    const thr = 0.16 - 0.12 * s; // rise needed
+    for (let i = 3; i < n; i++) {
+      const rise = x[i] - Math.min(x[i - 1], x[i - 2], x[i - 3]);
+      avg += 0.03 * (x[i] - avg);
+      if (rise > thr && x[i] > avg * (1.25 - 0.3 * s) && x[i] >= x[i - 1] && (i + 1 >= n || x[i] >= x[i + 1]) && i - last > minGap) {
+        out.push({ t: i / FR, v: Math.min(1, 0.35 + rise * 2.5) }); last = i;
+      }
+    }
+    return out;
+  };
+  return { kick: band(c.bass, sens.kick, 10), snare: band(c.mid, sens.snare, 12), hats: band(c.high, sens.hats, 6) };
 }
