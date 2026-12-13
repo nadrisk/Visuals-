@@ -51,7 +51,6 @@ export function applyPalette(p, colors) {
   p.world.bgBottom = mix(dark, '#000000', 0.35);
   p.world.bgTop = dark2;
   p.world.floorColor = mix(dark, '#000000', 0.2);
-  p.world.plinthColor = byLum[byLum.length - 1];
   const accents = bySat.filter((c) => c !== dark).slice(0, 3);
   p.objects.forEach((o, i) => { if (o.material) o.material.color = accents[i % accents.length]; });
   const light = byLum[byLum.length - 1];

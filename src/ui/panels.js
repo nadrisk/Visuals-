@@ -47,13 +47,12 @@ export function scenePanel(ctx) {
   const sitsOn = (x, id, d = 0) => d < 8 && x.place === 'on' && (x.on === id || sitsOn(p.objects.find((y) => y.id === x.on) || {}, id, d + 1));
   const bases = p.objects.filter((x) => x.id !== o.id && !sitsOn(x, o.id));
   out.push(section('Placement',
-    seg(null, [['ground', 'Ground'], ['plinth', 'Plinth'], ['float', 'Float'], ...(bases.length ? [['on', 'On top']] : [])], () => o.place, (v) => {
+    seg(null, [['ground', 'Ground'], ['float', 'Float'], ...(bases.length ? [['on', 'On top']] : [])], () => o.place, (v) => {
       if (v === 'on' && !bases.some((x) => x.id === o.on)) o.on = bases[0].id;
       o.place = v; sep(); }),
     o.place === 'on' ? select('On', bases.map((x) => [x.id, x.name]), () => o.on, (v) => { o.on = v; sep(); }) : null,
     o.place === 'on' ? null : floorPad(ctx),
     o.place === 'float' ? slider('Height', () => o.height, (v) => { o.height = v; sep(); }, { min: MIN_FLOAT, max: 3, step: 0.01 }) : null,
-    o.place === 'plinth' ? slider('Plinth height', () => o.plinth, (v) => { o.plinth = v; sep(); }, { min: 0.05, max: 1.5, step: 0.01 }) : null,
     slider('Size', () => o.size, (v) => { o.size = v; sep(); }, { min: 0.2, max: 4, step: 0.01 }),
     dial('Turn', () => o.turn, (v) => { o.turn = v; }, { snap: () => !ctx.ui.freeTurn }),
     row('', el('label', { class: 'mini' }, el('input', { type: 'checkbox', checked: !!ctx.ui.freeTurn, onchange: (e) => { ctx.ui.freeTurn = e.target.checked; } }), ' Free turn (no 15° snap)'))));
@@ -193,8 +192,7 @@ export function surfacePanel() {
     w.bg === 'image' ? hint('The image fills the frame behind everything (cropped to fit). The floor still fades into it.') : null));
   out.push(section('Floor',
     seg(null, [['none', 'None'], ['gloss', 'Gloss'], ['matte', 'Matte'], ['mirror', 'Mirror'], ['cyc', 'Cyc']], () => w.floor, (v) => { w.floor = v; }),
-    w.floor === 'none' ? null : color('Floor color', () => w.floorColor, (v) => { w.floorColor = v; }),
-    p.objects.some((x) => x.place === 'plinth') ? color('Plinth color', () => w.plinthColor, (v) => { w.plinthColor = v; }) : null));
+    w.floor === 'none' ? null : color('Floor color', () => w.floorColor, (v) => { w.floorColor = v; })));
 
   const setG = (k) => (v) => { G[k] = v; G.look = 'custom'; };
   out.push(section('Grade',

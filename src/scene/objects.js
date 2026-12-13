@@ -1,7 +1,6 @@
 // Scene objects and their placement rules.
 // Every object is normalized (largest side = 1, centered) so Size means the same for everything.
-// Placement: ground = sits exactly on the floor, plinth = sits on its own plinth, float = hovers at a
-// height that can never reach the floor. Objects only turn around the vertical axis, so these
+// Placement: ground = sits exactly on the floor, float = hovers at a height that can never reach the floor. Objects only turn around the vertical axis, so these
 // rules are exact.
 import {
   MeshBuilder, TransformNode, PBRMaterial, Color3, Vector3, Quaternion, Matrix, Texture, FilesInputStore, ImportMeshAsync, VertexBuffer,
@@ -68,14 +67,14 @@ function shapeMesh(shape, scene) {
 export class Objects {
   constructor(stage) {
     this.stage = stage; this.scene = stage.scene;
-    this.nodes = new Map(); // id -> { root, meshes, mat, plinth, hx, hy, hz, sig, ready }
+    this.nodes = new Map(); // id -> { root, meshes, mat, hx, hy, hz, sig, ready }
     this.onChange = () => {};
     this.errors = [];
   }
 
   casters() {
     const out = [];
-    for (const n of this.nodes.values()) { out.push(...n.meshes); if (n.plinth) out.push(n.plinth); for (const c of n.copies || []) out.push(...c.insts); } // copies cast their own shadows
+    for (const n of this.nodes.values()) { out.push(...n.meshes); for (const c of n.copies || []) out.push(...c.insts); } // copies cast their own shadows
     return out;
   }
 
@@ -101,7 +100,6 @@ export class Objects {
     this.clearCopies(n);
     n.root.dispose(false, true);
     if (n.mat) n.mat.dispose();
-    if (n.plinth) n.plinth.dispose();
   }
 
   async build(o, n) {
@@ -156,7 +154,7 @@ export class Objects {
     n.meshes = meshes; n.matPreset = null; n.ready = true;
   }
 
-  // Material + plinth; rebuilt only when the preset or placement kind changes.
+  // Material; rebuilt only when the preset changes.
   syncLook(o, n, project) {
     const preset = o.material.preset === 'original' && !n.original ? 'gloss' : o.material.preset;
     if (n.matPreset !== preset) {
@@ -165,27 +163,13 @@ export class Objects {
       else { n.mat = makeMaterial(o.id + '-mat', preset, this.scene); for (const m of n.meshes) m.material = n.mat; }
       n.matPreset = preset;
     }
-    const wantPlinth = o.place === 'plinth';
-    if (wantPlinth && !n.plinth) {
-      const p = MeshBuilder.CreateCylinder(o.id + '-plinth', { height: 1, diameter: 2, tessellation: 64 }, this.scene);
-      p.metadata = { objId: o.id }; p.receiveShadows = true;
-      p.material = this.plinthMaterial(); n.plinth = p; this.onChange();
-    } else if (!wantPlinth && n.plinth) { n.plinth.dispose(); n.plinth = null; this.onChange(); }
-    if (n.plinth) n.plinth.material.albedoColor = Color3.FromHexString(project.world.plinthColor);
-  }
-  plinthMaterial() {
-    if (!this.plinthMat) {
-      const m = (this.plinthMat = new PBRMaterial('plinthMat', this.scene));
-      m.metallic = 0; m.roughness = 0.8;
-    }
-    return this.plinthMat;
   }
 
   // Footprint (circle on the floor) and vertical extent, for overlap checks and the floor pad.
   footprint(o, depth = 0) {
     const n = this.nodes.get(o.id);
     const hx = n ? n.hx : 0.5, hy = n ? n.hy : 0.5, hz = n ? n.hz : 0.5, s = o.size;
-    const r1 = Math.hypot(hx, hz) * s * (o.place === 'plinth' ? 1.15 : 1), h = hy * 2 * s;
+    const r1 = Math.hypot(hx, hz) * s, h = hy * 2 * s;
     const base = this.baseOf(o, depth);
     let r = r1, top = h;
     const offs = arrayOffsets(o.array, r1, h);
@@ -220,8 +204,8 @@ export class Objects {
   clearCopies(n) { for (const c of n.copies || []) c.node.dispose(); n.copies = []; }
   ensureCopies(n, count) {
     const want = count - 1;
-    if ((n.copies || []).length === want && n.copyMeshes === n.meshes && n.copyPlinth === !!n.plinth) return;
-    this.clearCopies(n); n.copyMeshes = n.meshes; n.copyPlinth = !!n.plinth;
+    if ((n.copies || []).length === want && n.copyMeshes === n.meshes) return;
+    this.clearCopies(n); n.copyMeshes = n.meshes;
     if (want <= 0) { this.onChange(); return; }
     // each mesh's transform relative to the object's root, so instances reproduce the hierarchy
     n.root.computeWorldMatrix(true);
@@ -234,9 +218,7 @@ export class Objects {
         const sc = new Vector3(), q = new Quaternion(), tr = new Vector3(); rel[j].decompose(sc, q, tr);
         inst.scaling = sc; inst.rotationQuaternion = q; inst.position = tr; insts.push(inst);
       });
-      const pl = n.plinth ? n.plinth.createInstance(n.plinth.name + '-c' + i) : null;
-      if (pl) pl.metadata = n.plinth.metadata;
-      n.copies.push({ node, insts, plinth: pl });
+      n.copies.push({ node, insts });
     }
     this.onChange(); // new copies → shadow and mirror lists
   }
@@ -249,8 +231,8 @@ export class Objects {
       const n = this.nodes.get(o.id); if (!n || !n.ready) continue;
       const f = this.footprint(o), offs = f.offs;
       this.ensureCopies(n, offs.length);
-      const all = [{ node: n.root, plinth: n.plinth }, ...n.copies];
-      if (o.hidden) { for (const c of all) { c.node.setEnabled(false); if (c.plinth) c.plinth.setEnabled(false); } continue; }
+      const all = [{ node: n.root }, ...n.copies];
+      if (o.hidden) { for (const c of all) c.node.setEnabled(false); continue; }
       const k = keyState(project, o.id, t), m = o.motion;
       let show = k.show;
       if (swap && m && m.mode === 'swap') show *= swap.on === o.id ? swap.pop : 0;
@@ -262,14 +244,12 @@ export class Objects {
         const r = reaction(m, t - i * (m ? m.ripple : 0), ctx);
         const sz = o.size * k.size * r.size * show;
         c.node.setEnabled(sz > 1e-3);
-        if (c.plinth) c.plinth.setEnabled(show > 1e-3);
         if (sz <= 1e-3) return;
         const grow = k.size * r.size;
         const px = ox + (q.x * ca + q.z * sa) * grow, pz = oz + (-q.x * sa + q.z * ca) * grow;
         c.node.scaling.setAll(sz);
         c.node.rotation.set(0, (turn0 + q.rot + r.turn) * D2R, 0);
         c.node.position.set(px, f.base + k.lift + r.lift + q.y * grow + f.hy * k.size * r.size * show, pz);
-        if (c.plinth) { c.plinth.scaling.set(f.r1, o.plinth, f.r1); c.plinth.position.set(px, o.plinth / 2, pz); }
       });
       if (n.mat) applySurface(n.mat, o.material);
     }
@@ -284,7 +264,6 @@ export class Objects {
 
 // Height of an object's lowest point.
 export function baseHeight(o) {
-  if (o.place === 'plinth') return o.plinth;
   if (o.place === 'float') return Math.max(MIN_FLOAT, o.height);
   return 0;
 }

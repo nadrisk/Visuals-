@@ -75,7 +75,7 @@ export const defaultGrade = () => ({ look: 'none', exposure: 0, contrast: 1, sat
 export function newObject(kind, extra = {}) {
   const o = {
     id: uid(), kind, name: 'Object', hidden: false,
-    place: 'ground', x: 0, z: 0, height: 0.5, plinth: 0.35, turn: 0, size: 1,
+    place: 'ground', x: 0, z: 0, height: 0.5, turn: 0, size: 1,
     material: { preset: 'gloss', color: '#e9e6f2', gloss: 0.6 },
     ...extra,
   };
@@ -103,11 +103,11 @@ export function newProject() {
     rig: defaultRig(),
     lightEvents: [],
     look: { mood: 'studio', keyAngle: -40, keyHeight: 45, brightness: 1, rim: 1, softness: 0.5 },
-    world: { bg: 'gradient', bgTop: '#3b3946', bgBottom: '#0e0d12', floor: 'gloss', floorColor: '#1b1a21', plinthColor: '#dcd8e2', bgImage: null, bgDim: 1 },
+    world: { bg: 'gradient', bgTop: '#3b3946', bgBottom: '#0e0d12', floor: 'gloss', floorColor: '#1b1a21', bgImage: null, bgDim: 1 },
     grade: defaultGrade(),
     export: { mode: 'fast', res: 1080, fps: 30, audio: true, blur: false },
     objects: [
-      newObject('shape', { shape: 'knot', place: 'plinth', size: 1.1, material: { preset: 'iridescent', color: '#d8d4ec', gloss: 0.85 } }),
+      newObject('shape', { shape: 'knot', size: 1.1, material: { preset: 'iridescent', color: '#d8d4ec', gloss: 0.85 } }),
       newObject('shape', { shape: 'sphere', place: 'float', x: -1.7, z: 0.6, height: 0.9, size: 0.6, material: { preset: 'chrome', color: '#e8e8f0', gloss: 0.95 } }),
       newObject('shape', { shape: 'capsule', x: 1.6, z: 0.5, turn: 20, size: 0.8, material: { preset: 'velvet', color: '#c23a6b', gloss: 0.3 } }),
     ],
@@ -126,6 +126,8 @@ export function upgrade(p) {
   p.grade = { ...defaultGrade(), ...p.grade };
   p.world = { bgImage: null, bgDim: 1, ...p.world };
   p.look.rigColors = p.look.rigColors || null;
+  for (const o of p.objects) { if (o.place === 'plinth') o.place = 'ground'; delete o.plinth; }
+  delete p.world.plinthColor;
   for (const o of p.objects) { o.array = { ...defaultArray(), ...o.array }; o.motion = { ...defaultMotion(), ...o.motion }; }
   for (const o of p.objects) if (o.material) o.material.detail = { kind: 'none', scale: 4, strength: 0.6, ...o.material.detail };
   return p;
