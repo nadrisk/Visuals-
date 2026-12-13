@@ -43,7 +43,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
 
 /* phone: side = panel + bottom toolbar */
 #side { grid-area: side; display: flex; flex-direction: column-reverse; min-height: 0; min-width: 0; overflow: hidden; background: var(--panel); }
-#tabs { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--line); background: #191919; padding-bottom: var(--safe-b); flex: none; }
+#tabs { display: grid; grid-template-columns: repeat(7, 1fr); border-top: 1px solid var(--line); background: #191919; padding-bottom: var(--safe-b); flex: none; }
 #tabs button { background: none; border: 0; padding: 7px 0 6px; color: var(--dim); font-size: 11px; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; }
 #tabs button i { font-style: normal; font-size: 17px; }
 #tabs button.active { color: #fff; } #tabs button.active i { color: var(--accent2); }
@@ -53,9 +53,9 @@ button, select, input, textarea { font: inherit; color: inherit; }
   #app { grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: 40px minmax(0, 1fr) 36px 160px;
     grid-template-areas: "top top" "stage side" "transport side" "timeline timeline"; }
   #side { flex-direction: column; border-left: 1px solid var(--line); }
-  #tabs { grid-template-columns: repeat(5, 1fr); border-top: 0; border-bottom: 1px solid var(--line); padding: 0; background: var(--panel); }
+  #tabs { grid-template-columns: repeat(7, 1fr); border-top: 0; border-bottom: 1px solid var(--line); padding: 0; background: var(--panel); }
   #tabs button { flex-direction: row; justify-content: center; padding: 9px 2px; font-size: 12px; gap: 4px; border-bottom: 2px solid transparent; }
-  #tabs button i { font-size: 12px; }
+  #tabs button i { display: none; }
   #tabs button.active { border-bottom-color: var(--accent); }
 }
 
@@ -146,3 +146,6 @@ progress { width: 100%; accent-color: var(--accent); }
 
 #btn-peek { top: auto; bottom: 8px; }
 .wave { display: block; width: 100%; height: 40px; background: #161616; border: 1px solid var(--line2); border-radius: 6px; margin: 4px 0 8px; }
+.cuehead { display: flex; align-items: center; gap: 8px; margin: 2px 0 4px; }
+.cuehead b { font-size: 14px; } .cuehead span { color: var(--dim); font-variant-numeric: tabular-nums; } .cuehead .grow { flex: 1; }
+.cuehead button { padding: 6px 10px; }

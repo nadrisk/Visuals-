@@ -3,7 +3,7 @@ import { el, row, hint, section, button, slider, seg, tiles, color, toggle, sele
 import { floorPad } from './floorpad.js';
 import { state, commit, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
 import { RHYTHMS, RHYTHM_HINT, TRIGGERS, EVENT_TYPES, POSITIONS } from '../scene/rhythm.js';
-import { SETUPS, PLACES, PATHS, PATH_HINT, MAX_EMITTERS, newEmitter } from '../scene/emitters.js';
+import { SETUPS, PLACES, PATHS, PATH_HINT, GLOWS as EMIT_GLOWS, MAX_EMITTERS, newEmitter } from '../scene/emitters.js';
 import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX } from '../scene/camera.js';
 import { audio, detectTempo } from '../core/audio.js';
 import { assetSet } from '../core/store.js';
@@ -221,17 +221,19 @@ export function lightPanel(ctx) {
     section('Key light',
       dial('Direction', () => L.keyAngle, (v) => { L.keyAngle = v; }, { snap: () => false }),
       slider('Height', () => L.keyHeight, (v) => { L.keyHeight = v; }, { min: 10, max: 85, step: 1, unit: '°' }),
-      slider('Brightness', () => L.brightness, (v) => { L.brightness = v; }, { min: 0.2, max: 2, step: 0.01 }),
+      slider('Brightness', () => L.brightness, (v) => { L.brightness = v; }, { min: 0, max: 2, step: 0.01 }),
       slider('Rim light', () => L.rim, (v) => { L.rim = v; }, { min: 0, max: 2, step: 0.01 }),
+      slider('Ambient', () => L.ambient ?? 1, (v) => { L.ambient = v; }, { min: 0, max: 1.6, step: 0.01 }),
       slider('Softness', () => L.softness, (v) => { L.softness = v; }, { min: 0, max: 1, step: 0.01 }),
       toggle('Shadows', () => L.shadows !== false, (v) => { L.shadows = v; }),
       L.shadows === false ? null : slider('Shadow strength', () => L.shadow ?? 1, (v) => { L.shadow = v; }, { min: 0, max: 1, step: 0.01 })),
     section('Light setups',
       tiles(Object.entries(SETUPS), () => null, (v) => {
-        p.emitters = SETUPS[v].make((MOODS[L.mood] || MOODS.studio).rig);
-        if (SETUPS[v].look) Object.assign(L, SETUPS[v].look);
+        const mc = (MOODS[L.mood] || MOODS.studio).rig;
+        p.emitters = SETUPS[v].make(mc.length > 1 ? mc : [...mc, '#7aa8ff']);
+        Object.assign(L, { brightness: 1, rim: 1, ambient: 1 }, SETUPS[v].look);
       }),
-      hint('Emitters are light without a shape: a glow behind the subject for drama, a flash into the lens, or light that travels to slide gradients and shine across surfaces. Pick a setup, then tune each emitter below.')),
+      hint('Emitters are light without a shape: a glow behind the subject for drama, a flash into the lens, light from below, or light that travels to slide gradients and shine across surfaces. A setup also sets the key light and ambient (above), then tune each emitter below.')),
     ...emitterSections(p),
     section('Air',
       slider('Haze', () => rig.haze, (v) => { rig.haze = v; }, { min: 0, max: 1, step: 0.01 }),
@@ -265,6 +267,7 @@ function emitterSections(p) {
     el('div', { class: 'chips' }, ...PATHS.map(([k, label]) =>
       el('button', { class: 'chip2' + (e.path === k ? ' on' : ''), onclick: () => commit(() => { e.path = k; }) }, label))),
     hint(PATH_HINT[e.path]),
+    seg('Glow', EMIT_GLOWS, () => e.glow || 'soft', (v) => { e.glow = v; }),
     color('Color', () => e.color, (v) => { e.color = v; }),
     slider('Brightness', () => e.power, (v) => { e.power = v; }, { min: 0, max: 3, step: 0.01 }),
     slider('Size', () => e.size, (v) => { e.size = v; }, { min: 0.3, max: 3, step: 0.01 }),
@@ -308,7 +311,7 @@ const POS_LABEL = { front: 'front', back: 'behind', rig: 'all' };
 
 // ---------- Timeline ----------
 export function timelinePanel(ctx) {
-  return [...cueSections(ctx), ...lfoSections(), ...songSections(ctx)];
+  return [...cueSections(ctx), ...songSections(ctx)];
 }
 
 function cueSections(ctx) {
@@ -327,12 +330,36 @@ function cueSections(ctx) {
     slider('Drift', () => p.cam.drift, (v) => { p.cam.drift = v; }, { min: 0, max: 8, step: 0.1, unit: '°/s' }),
     toggle('Loop', () => p.cam.loop, (v) => { p.cam.loop = v; })));
   if (!c) return out;
-  const focusOpts = [['scene', 'Whole scene'], ...p.objects.filter((o) => !o.hidden).map((o) => [o.id, o.name])];
   out.push(section(`Cue · ${c.name}`,
     textInput('Name', () => c.name, (v) => { c.name = v || c.name; }),
     slider('Time', () => c.t, (v) => { c.t = snapTime(p, v); }, { min: 0, max: duration(p), step: 0.01, unit: ' s' }),
     seg('Arrive by', TRANSITIONS, () => c.trans, (v) => { c.trans = v; }),
-    hint({ glide: 'Glide: the camera travels smoothly from the previous cue and arrives exactly here.', cut: 'Cut: the camera holds the previous view and cuts here on the beat.', push: 'Push through: the camera dives into the previous subject and comes out in this view.' }[c.trans])));
+    hint({ glide: 'Glide: the camera travels smoothly from the previous cue and arrives exactly here.', cut: 'Cut: the camera holds the previous view and cuts here on the beat.', push: 'Push through: the camera dives into the previous subject and comes out in this view.' }[c.trans]),
+    el('div', { class: 'btns' },
+      button('🎥 Camera for this cue', () => ctx.showTab('camera'), 'primary'),
+      button('◀ Prev', () => ctx.stepCue(-1)), button('Next ▶', () => ctx.stepCue(1)),
+      button('Duplicate', () => ctx.duplicateCue()), button('Delete cue', () => ctx.deleteCue(), 'danger'))));
+  return out;
+}
+
+// ---------- Camera ----------
+// Edits the selected cue, or the cue playing at the playhead. Without cues, a shot starts one.
+export function cameraPanel(ctx) {
+  const p = state.project, cues = sortedCues(p), out = [];
+  const c = selectedCue() || cues.filter((q) => q.t <= state.t + 1e-3).pop() || null;
+  if (!c) {
+    out.push(section('Camera',
+      hint('The camera follows cues: points on the song that each hold a camera setup (shot, lens, move, beat FX). Pick a shot to start: it adds a cue at the playhead. Add more cues later in the song and the camera travels between them.'),
+      el('div', { class: 'chips' }, ...SHOTS.map(([k, label, v]) =>
+        el('button', { class: 'chip2', onclick: () => { ctx.addCue(); const q = selectedCue(); if (q) commit(() => Object.assign(q, v)); } }, label))),
+      el('div', { class: 'btns' }, button('◆ Add camera cue here', () => ctx.addCue(), 'primary'))));
+    return out;
+  }
+  const focusOpts = [['scene', 'Whole scene'], ...p.objects.filter((o) => !o.hidden).map((o) => [o.id, o.name])];
+  out.push(section(null,
+    el('div', { class: 'cuehead' }, el('b', {}, c.name), el('span', {}, fmtTime(c.t)), el('span', { class: 'grow' }),
+      button('◀', () => ctx.stepCue(-1)), button('▶', () => ctx.stepCue(1)), button('◆+', () => ctx.addCue())),
+    hint('Each cue has its own camera. ◀ ▶ step through cues, ◆+ adds a new cue at the playhead.')));
   out.push(section('Shot',
     el('div', { class: 'chips' }, ...SHOTS.map(([k, label, v]) =>
       el('button', { class: 'chip2', onclick: () => commit(() => Object.assign(c, v)) }, label))),
@@ -361,12 +388,9 @@ function cueSections(ctx) {
     slider('Beat cuts', () => F.cuts, (v) => { F.cuts = v; }, { min: 0, max: 1, step: 0.01 }),
     seg('Stutter', STUTTERS, () => c.stutter, (v) => { c.stutter = v; }),
     hint('Beat cuts jump to a new angle on every hit. Stutter plays this cue at a choppy frame rate, like a skate edit.')));
-  out.push(section(null,
-    el('div', { class: 'btns' },
-      button('◀ Prev', () => ctx.stepCue(-1)), button('Next ▶', () => ctx.stepCue(1)),
-      button('Duplicate', () => ctx.duplicateCue()), button('Delete cue', () => ctx.deleteCue(), 'danger'))));
   return out;
 }
+
 const TRANS_LABEL = { glide: 'glide', cut: 'cut', push: 'push' };
 const nearestHeight = (e) => HEIGHTS.reduce((a, b) => (Math.abs(b[2] - e) < Math.abs(a[2] - e) ? b : a))[0];
 
@@ -382,7 +406,7 @@ function wavePreview(l) {
   return c;
 }
 
-function lfoSections() {
+export function lfoPanel() {
   const p = state.project, targets = lfoTargets(p), out = [];
   out.push(section('LFOs',
     hint('An LFO moves one setting up and down by itself, in time with the song: a slow camera roll, a pulsing size, a light that sweeps around, a breathing exposure.'),
@@ -471,4 +495,4 @@ export function exportPanel(ctx) {
   ];
 }
 
-export const PANELS = { scene: scenePanel, surface: surfacePanel, light: lightPanel, timeline: timelinePanel, export: exportPanel };
+export const PANELS = { scene: scenePanel, surface: surfacePanel, light: lightPanel, camera: cameraPanel, lfo: lfoPanel, timeline: timelinePanel, export: exportPanel };

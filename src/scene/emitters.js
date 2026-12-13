@@ -6,52 +6,67 @@ import { MeshBuilder, StandardMaterial, Color3, Vector3, PointLight, DynamicText
 
 const D2R = Math.PI / 180;
 export const MAX_EMITTERS = 4;
-export const PLACES = [['behind', 'Behind'], ['front', 'Front flash'], ['side', 'Side'], ['top', 'Top']];
+export const PLACES = [['behind', 'Behind'], ['front', 'Front flash'], ['side', 'Side'], ['top', 'Top'], ['low', 'Low']];
 export const PATHS = [['still', 'Still'], ['orbit', 'Orbit'], ['sweep', 'Sweep'], ['rise', 'Rise'], ['eight', 'Figure 8']];
+export const GLOWS = [['soft', 'Soft'], ['ring', 'Ring'], ['none', 'Hidden']];
 export const PATH_HINT = {
   still: 'Stays put.', orbit: 'Circles the subject. Negative speed goes the other way.', sweep: 'Swings from side to side.',
   rise: 'Rises from the floor to high above and back.', eight: 'Loops in a figure 8: shine slides across curved surfaces.',
 };
 
 export const newEmitter = (v = {}) => ({
-  id: Math.random().toString(36).slice(2, 9), place: 'behind', path: 'still', color: '#ffffff', power: 1, size: 1, speed: 1, angle: 0, ...v,
+  id: Math.random().toString(36).slice(2, 9), place: 'behind', path: 'still', glow: 'soft', color: '#ffffff', power: 1, size: 1, speed: 1, angle: 0, ...v,
 });
 
-// Starting points for the emitters. c = mood colors.
+// Starting points. Each also sets the base light (key, rim, ambient), which is what makes them
+// look different: a backlight only reads as drama when the front of the subject goes dark.
+// c = mood colors.
+const E = newEmitter;
 export const SETUPS = {
-  none: { label: 'None', swatch: '#161616', make: () => [] },
-  backlight: { label: 'Backlight', swatch: 'radial-gradient(circle at 50% 45%,#fff,#888 25%,#161616 60%)', make: (c) => [newEmitter({ place: 'behind', color: c[0], power: 1.4, size: 1.4 })] },
+  none: { label: 'None', swatch: '#161616', make: () => [], look: { brightness: 1, rim: 1, ambient: 1 } },
+  backlight: {
+    label: 'Silhouette', swatch: 'radial-gradient(circle at 50% 50%,#000 0 18%,#fff 22%,#777 40%,#161616 70%)',
+    make: (c) => [E({ place: 'behind', color: c[0], power: 2.2, size: 1.6 })], look: { brightness: 0.12, rim: 1.6, ambient: 0.3 },
+  },
   halo: {
-    label: 'Halo', swatch: 'radial-gradient(circle at 30% 40%,#ff7ac8,#0000 40%),radial-gradient(circle at 70% 60%,#7ae6ff,#0000 40%),#161616',
-    make: (c) => [newEmitter({ place: 'behind', color: c[0], power: 1.1 }), newEmitter({ place: 'side', path: 'orbit', color: c[1 % c.length], power: 0.8, speed: 0.6 })],
+    label: 'Halo', swatch: 'radial-gradient(circle,#161616 0 26%,#fff 31%,#ff7ac8 36%,#161616 50%)',
+    make: (c) => [E({ place: 'behind', glow: 'ring', color: c[0], power: 1.8, size: 1.3 }), E({ place: 'side', path: 'orbit', color: c[1 % c.length], power: 1.2, speed: 0.5, size: 0.8 })],
+    look: { brightness: 0.35, rim: 1.2, ambient: 0.45 },
   },
   gradient: {
-    label: 'Gradient', swatch: 'linear-gradient(110deg,#ff8a4a,#ff4fa0 50%,#7a6aff)',
+    label: 'Split color', swatch: 'linear-gradient(90deg,#ff4fa0,#ff4fa0 35%,#3ad6ff 65%,#3ad6ff)',
     make: (c) => [
-      newEmitter({ place: 'side', path: 'orbit', color: c[0], power: 1, speed: 0.5 }),
-      newEmitter({ place: 'side', path: 'orbit', color: c[1 % c.length], power: 1, speed: 0.5, angle: 180 }),
-      newEmitter({ place: 'behind', path: 'sweep', color: c[2 % c.length], power: 0.7, speed: 0.4 }),
+      E({ place: 'behind', path: 'sweep', color: c[0], power: 1.8, size: 2.2, speed: 0.25, angle: -62 }),
+      E({ place: 'behind', path: 'sweep', color: c[1 % c.length], power: 1.8, size: 2.2, speed: -0.25, angle: 62 }),
     ],
+    look: { brightness: 0.22, rim: 0.5, ambient: 0.35 },
   },
   flash: {
     label: 'Front flash', swatch: 'radial-gradient(circle at 50% 50%,#fff,#bbb 30%,#333 70%)',
-    make: (c) => [newEmitter({ place: 'front', color: '#ffffff', power: 0.9 }), newEmitter({ place: 'behind', color: c[0], power: 0.8 })],
+    make: (c) => [E({ place: 'front', color: '#ffffff', power: 1.3, size: 1 }), E({ place: 'behind', color: c[0], power: 0.6 })],
+    look: { brightness: 0.3, rim: 0.4, ambient: 0.7, softness: 0 },
   },
   shine: {
     label: 'Moving shine', swatch: 'linear-gradient(160deg,#161616 30%,#fff 48%,#161616 62%)',
-    make: (c) => [newEmitter({ place: 'top', path: 'eight', color: '#ffffff', power: 1.2, size: 0.7, speed: 0.7 }), newEmitter({ place: 'behind', color: c[0], power: 0.6 })],
+    make: (c) => [E({ place: 'top', path: 'eight', color: '#ffffff', power: 2.6, size: 0.45, speed: 0.8 }), E({ place: 'side', path: 'orbit', color: c[0], power: 0.9, size: 0.6, speed: -0.4 })],
+    look: { brightness: 0.15, rim: 0.5, ambient: 0.25 },
+  },
+  under: {
+    label: 'Under glow', swatch: 'linear-gradient(0deg,#ff2d95,#3a0a2a 45%,#161616)',
+    make: (c) => [E({ place: 'low', color: c[0], power: 2, size: 1.2 }), E({ place: 'behind', color: c[1 % c.length], power: 0.7, size: 1.2 })],
+    look: { brightness: 0.12, rim: 0.6, ambient: 0.3 },
   },
   flat: {
     label: 'Flat studio', swatch: 'linear-gradient(#cfcfd4,#9a9aa2)',
-    make: () => [newEmitter({ place: 'front', color: '#ffffff', power: 0.5, size: 2 }), newEmitter({ place: 'top', color: '#ffffff', power: 0.8, size: 2 })],
-    look: { softness: 1, rim: 0.2 },
+    make: () => [E({ place: 'front', color: '#ffffff', power: 0.5, size: 2, glow: 'none' }), E({ place: 'top', color: '#ffffff', power: 0.8, size: 2, glow: 'none' })],
+    look: { brightness: 0.8, softness: 1, rim: 0.2, ambient: 1.4 },
   },
 };
 // what an old rig preset becomes
 export const RIG_TO_SETUP = { none: 'none', halo: 'halo', backline: 'backlight', overhead: 'shine', halobar: 'gradient' };
 
 // Base direction of each place, relative to the camera: yaw 0 = straight away from the camera.
-const BASE = { behind: [0, 6, 2.2], front: [180 - 28, 22, 1.5], side: [90, 12, 1.9], top: [20, 72, 1.9] };
+const BASE = { low: [150, -4, 1.3], behind: [0, 6, 2.2], front: [180 - 28, 22, 1.5], side: [90, 12, 1.9], top: [20, 72, 1.9] };
 
 // Where an emitter is at time t. C, R = subject bounds; fwdYaw = camera-to-subject heading.
 export function emitterPos(e, t, C, R, fwdYaw, sweep = 0) {
@@ -92,6 +107,11 @@ export class Emitters {
       gr.addColorStop(0, '#fff'); gr.addColorStop(0.08, '#ddd'); gr.addColorStop(0.3, '#555'); gr.addColorStop(0.65, '#121212'); gr.addColorStop(1, '#000');
       g.fillStyle = gr; g.fillRect(0, 0, N, N);
     });
+    this.ringTex = gradientTex(scene, 'ringTex', (g, N) => {
+      const gr = g.createRadialGradient(N / 2, N / 2, 0, N / 2, N / 2, N / 2);
+      gr.addColorStop(0, '#000'); gr.addColorStop(0.38, '#151515'); gr.addColorStop(0.55, '#fff'); gr.addColorStop(0.66, '#555'); gr.addColorStop(0.85, '#111'); gr.addColorStop(1, '#000');
+      g.fillStyle = gr; g.fillRect(0, 0, N, N);
+    });
     this.slots = [];
     for (let i = 0; i < MAX_EMITTERS; i++) {
       const light = new PointLight('emit' + i, Vector3.Zero(), scene); light.intensity = 0;
@@ -128,12 +148,15 @@ export class Emitters {
       const col = L.col[i] || Color3.FromHexString(e.color), pos = emitterPos(e, t, C, R, fwdYaw, L.sweep);
       s.light.position.copyFrom(pos); s.light.diffuse = col; s.light.specular = col;
       const d = Vector3.Distance(pos, C);
-      s.light.intensity = lv * (e.place === 'behind' ? 3.5 : 3) * d * d;
+      s.light.intensity = lv * (e.place === 'behind' ? 3.5 : 4.5) * d * d;
       s.light.radius = R * 0.12 * e.size; // a soft source: broad, glossy highlights
       total += lv; avg.addInPlace(col.scale(lv));
-      if (e.place === 'front') { flash = Math.max(flash, lv * Math.min(1, e.size)); flashCol.copyFrom(col); s.glow.setEnabled(false); return; }
+      if (e.place === 'front') { if (e.glow !== 'none') { flash = Math.max(flash, lv * Math.min(1, e.size)); flashCol.copyFrom(col); } s.glow.setEnabled(false); return; }
+      if (e.glow === 'none') { s.glow.setEnabled(false); return; }
+      const tex = e.glow === 'ring' ? this.ringTex : this.softTex;
+      if (s.glow.material.opacityTexture !== tex) s.glow.material.opacityTexture = tex;
       // behind: a big soft halo the subject stands against; others: a smaller glow in the air
-      const big = e.place === 'behind' ? 4 : 1.1;
+      const big = e.place === 'behind' ? (e.glow === 'ring' ? 3.2 : 5) : 2;
       s.glow.position.copyFrom(pos); s.glow.scaling.setAll(R * big * e.size);
       // fade a glow that passes close to the lens, so it never fogs the whole frame
       const near = Vector3.Distance(pos, cam.position) / (R * big * e.size * 0.5);

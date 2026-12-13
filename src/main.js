@@ -23,6 +23,7 @@ const ctx = {
   world, ui: { freeTurn: false },
   select(id) { state.sel = id; world.objects.setHighlight(id); refreshPanel(); },
   setTime: (t) => setTime(t),
+  showTab: (tab) => { state.tab = tab; showTab(); },
   onTick: (fn) => ticks.add(fn),
   openOverlay, closeOverlay, toast,
   async add(o) {
@@ -63,7 +64,7 @@ const ctx = {
   // ---- cues ----
   selectCue(id) {
     state.cue = id;
-    if (id && state.tab !== 'timeline') { state.tab = 'timeline'; showTab(); } else refreshPanel();
+    if (id && state.tab !== 'timeline' && state.tab !== 'camera') { state.tab = 'timeline'; showTab(); } else refreshPanel();
   },
   addCue() {
     const p = state.project, t = Math.min(duration(p), snapTime(p, state.t));
@@ -418,7 +419,7 @@ world.stage.engine.runRenderLoop(() => {
     // the Light tab edits the rhythm of the cue under the playhead: follow it
     const active = sortedCues(state.project).filter((c) => c.t <= state.t + 1e-3).pop();
     const id = active ? active.id : '';
-    if (id !== activeCue) { activeCue = id; if ((state.tab === 'light' || state.tab === 'scene') && !panelEl.contains(document.activeElement)) refreshPanel(); }
+    if (id !== activeCue) { activeCue = id; if (['light', 'scene', 'camera'].includes(state.tab) && !panelEl.contains(document.activeElement)) refreshPanel(); }
   }
 });
 

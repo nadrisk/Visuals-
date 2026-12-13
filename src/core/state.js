@@ -2,7 +2,7 @@
 // need nothing more than changing the data.
 import { defaultArray, defaultMotion } from '../scene/motion.js';
 import { upgradeCue } from '../scene/camera.js';
-import { SETUPS, RIG_TO_SETUP } from '../scene/emitters.js';
+import { SETUPS, RIG_TO_SETUP, newEmitter } from '../scene/emitters.js';
 import { MOODS } from '../scene/lights.js';
 
 export const SCHEMA = 'studio-1';
@@ -104,10 +104,10 @@ export function newProject() {
     cues: [],
     cam: { snap: 'bar', loop: false, drift: 1.5 },
     rig: defaultRig(),
-    emitters: SETUPS.halo.make(MOODS.studio.rig),
+    emitters: [newEmitter({ place: 'behind', color: '#ffffff', power: 1.1 }), newEmitter({ place: 'side', path: 'orbit', color: '#dfe8ff', power: 0.8, speed: 0.6 })],
     lightEvents: [],
     lfos: [],
-    look: { mood: 'studio', keyAngle: -40, keyHeight: 45, brightness: 1, rim: 1, softness: 0.5, shadows: true, shadow: 1 },
+    look: { mood: 'studio', keyAngle: -40, keyHeight: 45, brightness: 1, rim: 1, softness: 0.5, shadows: true, shadow: 1, ambient: 1 },
     world: { bg: 'gradient', bgTop: '#3b3946', bgBottom: '#0e0d12', floor: 'gloss', floorColor: '#1b1a21', bgImage: null, bgDim: 1 },
     grade: defaultGrade(),
     export: { mode: 'fast', res: 1080, fps: 30, audio: true, blur: false },
@@ -136,7 +136,8 @@ export function upgrade(p) {
     p.emitters = SETUPS[RIG_TO_SETUP[p.rig.preset] || 'halo'].make(cols);
   }
   delete p.rig.preset; delete p.look.rigColors;
-  p.look = { shadows: true, shadow: 1, ...p.look };
+  p.look = { shadows: true, shadow: 1, ambient: 1, ...p.look };
+  for (const e of p.emitters) e.glow = e.glow || 'soft';
   for (const o of p.objects) { if (o.place === 'plinth') o.place = 'ground'; delete o.plinth; }
   delete p.world.plinthColor;
   for (const o of p.objects) { o.array = { ...defaultArray(), ...o.array }; o.motion = { ...defaultMotion(), ...o.motion }; }

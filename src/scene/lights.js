@@ -99,8 +99,9 @@ export class Lights {
     };
     aim(this.key, look.keyAngle, look.keyHeight, mood.key[0], mood.key[1] * bright * dim);
     aim(this.rim, look.keyAngle + 160, 32, mood.rim[0], mood.rim[1] * bright * look.rim * dim);
-    this.fill.diffuse = Color3.FromHexString(mood.fill[0]); this.fill.intensity = mood.fill[1] * bright * dim;
-    scene.environmentIntensity = mood.envStrength * (0.5 + 0.5 * bright) * (0.15 + 0.85 * dim);
+    const amb = look.ambient ?? 1;
+    this.fill.diffuse = Color3.FromHexString(mood.fill[0]); this.fill.intensity = mood.fill[1] * bright * dim * amb;
+    scene.environmentIntensity = mood.envStrength * (0.5 + 0.5 * Math.min(1, bright)) * (0.15 + 0.85 * dim) * amb;
     st.rotateEnv(-look.keyAngle * D2R);
   }
 }
