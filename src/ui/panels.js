@@ -10,7 +10,7 @@ import { audio, detectTempo } from '../core/audio.js';
 import { assetSet } from '../core/store.js';
 import { separate, MIN_FLOAT, sliceValues } from '../scene/objects.js';
 import { SLICE_DIRS, SLICE_COLORS, SLICE_STYLES, MAX_PIECES, PIECE_BUDGET, focusWeight, pieceColors, slicePalette } from '../scene/slice.js';
-import { SURFACES, SURFACE_GROUPS, GLOWS, DETAILS } from '../scene/materials.js';
+import { SURFACES, SURFACE_GROUPS, GLOWS, DETAILS, DETAIL_HINT, DETAIL_KIND } from '../scene/materials.js';
 import { PALETTE_GROUPS, myPalettes, addMyPalette, removeMyPalette, findPalette, paletteFromImage, applyPalette, swatchCSS } from '../scene/palette.js';
 import { CM_MODES, CM_BARS, CM_PARTS, isLookKeyed, lookValue } from '../scene/colormotion.js';
 import { GRADES } from '../scene/stage.js';
@@ -107,10 +107,18 @@ export function objectsPanel(ctx) {
     }, 'big') : null,
     orig ? null : color(shown === 'image' ? 'Tint' : 'Color', () => M.color, (v) => { M.color = v; }),
     orig ? null : slider(GLOWS.has(M.preset) ? 'Glow' : 'Gloss', () => M.gloss, (v) => { M.gloss = v; }, { min: 0, max: 1, step: 0.01 }),
-    orig ? null : more('detail',
-      choice('Detail', DETAILS, () => D.kind, (v) => { D.kind = v; }),
-      D.kind === 'none' ? null : slider('Scale', () => D.scale, (v) => { D.scale = v; }, { min: 0.5, max: 16, step: 0.1 }),
-      D.kind === 'none' ? null : slider('Strength', () => D.strength, (v) => { D.strength = v; }, { min: 0, max: 1.5, step: 0.01 }))));
+  ));
+  if (!orig) {
+    const kind = DETAIL_KIND[D.kind], on = D.kind !== 'none';
+    out.push(fold('detail', 'Detail', false, on ? label(DETAILS, D.kind) : '',
+      choice(null, DETAILS, () => D.kind, (v) => { D.kind = v; if (DETAIL_KIND[v] === '3d' && D.scale > 10) D.scale = 6; }),
+      DETAIL_HINT[D.kind] ? hint(DETAIL_HINT[D.kind]) : null,
+      on ? slider(kind === 'paint' ? 'Size' : 'Scale', () => D.scale, (v) => { D.scale = v; }, { min: 0.5, max: 16, step: 0.1 }) : null,
+      on ? slider(kind === '3d' ? 'Length' : kind === 'paint' ? 'Amount' : 'Strength', () => D.strength, (v) => { D.strength = v; }, { min: 0, max: kind === 'paint' ? 1 : 1.5, step: 0.01 }) : null,
+      kind === 'paint' ? color('Second color', () => D.color || '#ffffff', (v) => { D.color = v; }) : null,
+      kind === 'paint' ? (D.color ? btns(button('Use palette color', () => commit(() => { delete D.color; }))) : hint('Uses the next color of the palette until you pick one.')) : null,
+      kind === '3d' ? toggle('Grow with the hats', () => !!D.react, (v) => { D.react = v; }) : null));
+  }
 
   out.push(el('div', { class: 'fxlabel' }, 'Effects'));
   for (const f of o.fx) out.push(effectCard(ctx, o, f, sep));

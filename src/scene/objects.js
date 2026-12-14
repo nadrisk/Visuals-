@@ -93,7 +93,7 @@ function shapeMesh(shape, scene) {
     case 'knot': return M.CreateTorusKnot('m', { radius: 0.42, tube: 0.14, radialSegments: 220, tubularSegments: 36 }, scene);
     case 'cylinder': return M.CreateCylinder('m', { height: 1, diameter: 0.75, tessellation: 64, subdivisions: 24 }, scene);
     case 'cone': return M.CreateCylinder('m', { height: 1, diameterTop: 0, diameterBottom: 0.85, tessellation: 64, subdivisions: 24 }, scene);
-    case 'capsule': return M.CreateCapsule('m', { height: 1, radius: 0.27, tessellation: 32, capSubdivisions: 12 }, scene);
+    case 'capsule': return M.CreateCapsule('m', { height: 1, radius: 0.27, tessellation: 64, capSubdivisions: 16, subdivisions: 24 }, scene);
     case 'gem': { const m = M.CreateIcoSphere('m', { radius: 0.6, subdivisions: 1, flat: true }, scene); m.increaseVertices(6); return m; }
     case 'bloom': return M.CreateIcoSphere('m', { radius: 0.5, subdivisions: 24 }, scene);
     default: return M.CreateSphere('m', { diameter: 1, segments: 64 }, scene);
