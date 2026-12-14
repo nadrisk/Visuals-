@@ -9,14 +9,14 @@ import { newCue, sortedCues, snapTime, cameraState, autoCues, LENSES, ELEV_MIN, 
 import { World, ASPECTS } from './scene/world.js';
 import { tidyClusters, layoutCluster } from './scene/cluster.js';
 import { separate } from './scene/objects.js';
-import { PANELS, songSheet, fmtTime, fmtDur } from './ui/panels.js';
+import { PANELS, objectList, exportPanel, fmtTime, fmtDur } from './ui/panels.js';
 import { mountTimeline } from './ui/timeline.js';
 import { el, button, setFold } from './ui/dom.js';
 import { icon, hydrateIcons } from './ui/icons.js';
 import { estimate, renderVideo, renderStill } from './export/exporter.js';
 
 const $ = (s) => document.querySelector(s);
-const canvas = $('#render-canvas'), panelEl = $('#panel'), overlay = $('#overlay');
+const canvas = $('#render-canvas'), panelEl = $('#panel'), overlay = $('#overlay'), outlinerEl = $('#outliner'), tlWrap = $('#timeline-wrap');
 const world = new World(canvas);
 let exporting = false, playing = false, playStart = 0, playFrom = 0;
 const ticks = new Set();
@@ -24,21 +24,23 @@ hydrateIcons();
 
 const ctx = {
   world, ui: { freeTurn: false },
+  desk: () => !isPhone(),
   select(id) {
     state.sel = id; world.objects.setHighlight(id);
-    if (id && state.tab !== 'objects') { state.tab = 'objects'; showTab(); } else refreshPanel();
+    if (id && state.tab !== 'scene') { state.tab = 'scene'; showTab(); } else refreshPanel();
   },
   setTime: (t) => setTime(t),
   refresh: () => refreshPanel(),
   showTab: (tab) => { state.tab = tab; showTab(); },
+  openSong: () => { state.tab = 'song'; showTab(); },
   onTick: (fn) => ticks.add(fn),
-  openOverlay, closeOverlay, toast, openSong,
+  openOverlay, closeOverlay, toast,
   async add(o) {
     commit((p) => { p.objects.push(o); });
     state.sel = o.id;
     await world.sync(state.project);
     quiet((p) => separate(p, world.objects, o.id)); // real size is known once built
-    world.objects.setHighlight(o.id); state.tab = 'objects'; showTab(); reportErrors();
+    world.objects.setHighlight(o.id); state.tab = 'scene'; showTab(); reportErrors();
   },
   duplicate() {
     const o = selected(); if (!o) return;
@@ -75,7 +77,7 @@ const ctx = {
   // ---- cues ----
   selectCue(id) {
     state.cue = id;
-    if (id && state.tab !== 'camera') { state.tab = 'camera'; showTab(); } else refreshPanel();
+    if (id && state.tab !== 'motion' && state.tab !== 'song') { state.tab = 'motion'; showTab(); } else refreshPanel();
   },
   addCue() {
     const p = state.project, t = Math.min(duration(p), snapTime(p, state.t));
@@ -115,7 +117,7 @@ const ctx = {
   // ---- light events ----
   selectEvent(id) {
     state.ev = id;
-    if (id && state.tab !== 'light') { state.tab = 'light'; showTab(); } else refreshPanel();
+    if (id && state.tab !== 'song') { state.tab = 'song'; showTab(); } else refreshPanel();
   },
   addEvent(type = 'hit') {
     const p = state.project, beat = p.song ? 60 / p.song.bpm : 0.5;
@@ -156,19 +158,40 @@ function viewAt(t) {
 }
 
 // ---------- panels & tabs ----------
+// Old tab names (saved state, tests) map onto the five new tabs; Export opens as a sheet.
+const TAB_ALIAS = { objects: 'scene', look: 'style', camera: 'motion' };
+const TABS = ['scene', 'style', 'light', 'motion', 'song'];
 function refreshPanel() {
+  if (state.tab === 'export') { state.tab = 'scene'; openExport(); }
+  state.tab = TAB_ALIAS[state.tab] || (TABS.includes(state.tab) ? state.tab : 'scene');
   const y = panelEl.scrollTop;
   ticks.clear(); ticks.add(timeline.draw);
+  if (!isPhone()) outlinerEl.replaceChildren(el('div', { class: 'listhead' }, el('h2', {}, 'Scene')), ...objectList(ctx));
   panelEl.replaceChildren(...PANELS[state.tab](ctx).filter(Boolean));
+  pairTiles(panelEl);
   jumpBar();
+  // phone: the timeline lives at the top of the Song tab
+  if (isPhone() && state.tab === 'song') panelEl.querySelector('.jump') ? panelEl.querySelector('.jump').after(tlWrap) : panelEl.prepend(tlWrap);
+  else if (tlWrap.parentNode !== app) app.insertBefore(tlWrap, $('#side'));
+  $('#btn-song').classList.toggle('on', state.tab === 'song');
   panelEl.scrollTop = y;
+}
+// Half-width tiles come in pairs; one left on its own stretches across the row.
+function pairTiles(root) {
+  const half = (n) => n && (n.classList.contains('vt') || n.classList.contains('tt') || n.classList.contains('dt'));
+  for (const g of [root, ...root.querySelectorAll('.sec, .fold-body, .more-body, .embody')]) {
+    let run = [];
+    const flush = () => { if (run.length % 2) run[run.length - 1].classList.add('solo'); run = []; };
+    for (const n of g.children) { if (half(n)) run.push(n); else if (n.offsetParent !== null || !n.matches('.more')) flush(); }
+    flush();
+  }
 }
 // Quick links to the sections of a long tab, plus "collapse all".
 function jumpBar() {
   const targets = [...panelEl.children].filter((n) => (n.dataset.title && !n.classList.contains('fx')) || n.classList.contains('fxlabel'));
   if (targets.length < 4) return;
   const go = (n) => {
-    if (n.classList.contains('fold') && !n.classList.contains('open')) { n.classList.add('open'); setFold(n.dataset.fold, true); }
+    if (n.classList.contains('fold') && !n.classList.contains('open')) { n.classList.add('open'); setFold(n.dataset.fold, true); pairTiles(n); }
     const bar = panelEl.querySelector('.jump');
     panelEl.scrollTo({ top: Math.max(0, n.offsetTop - (bar ? bar.offsetHeight : 0) - 4), behavior: 'smooth' });
   };
@@ -181,11 +204,15 @@ function jumpBar() {
     ...targets.map((n) => el('button', { class: n.classList.contains('live') ? 'live' : '', onclick: () => go(n) }, n.dataset.title || n.textContent))));
 }
 function showTab() {
+  if (state.tab === 'export') { openExport(); return; }
+  state.tab = TAB_ALIAS[state.tab] || state.tab;
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
+  if (isPhone() && ui.sheet === 'low') { ui.sheet = 'half'; saveUi(); applyUi(); }
   panelEl.scrollTop = 0; refreshPanel();
 }
 document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => { state.tab = b.dataset.tab; showTab(); }));
-$('#btn-export').addEventListener('click', () => { state.tab = 'export'; showTab(); });
+// a fold opened by hand may hold an odd number of half tiles
+panelEl.addEventListener('click', (e) => { const f = e.target.closest('.fold-head, .more-btn'); if (f) pairTiles(f.parentNode); });
 
 // ---------- layout: fit the video frame in the stage area ----------
 // ---------- UI layout prefs (this device): panel width, timeline height / folded, phone sheet ----------
@@ -194,12 +221,19 @@ let ui = {};
 try { ui = JSON.parse(localStorage.getItem('nv-ui') || '{}'); } catch { ui = {}; }
 const saveUi = () => { try { localStorage.setItem('nv-ui', JSON.stringify(ui)); } catch { /* private mode */ } };
 const isPhone = () => window.innerWidth < 900;
+// Phone sheet: low (just the play bar), half, or full. Its height is a CSS variable.
+const sheetHeights = () => {
+  const H = window.innerHeight, top = 64 + (parseFloat(getComputedStyle(app).getPropertyValue('--safe-t')) || 0);
+  return { low: 150, half: Math.round(H * 0.47), full: Math.round(H - top - 116) };
+};
 function applyUi() {
   const p = state.project, empty = !p || (!p.song && !p.cues.length && !p.lightEvents.length);
   if (ui.sideW) app.style.setProperty('--side-w', ui.sideW + 'px');
   if (ui.tlH) app.style.setProperty('--tl-h', ui.tlH + 'px');
   app.classList.toggle('tl-min', ui.tl === 'min' || (ui.tl !== 'open' && empty));
-  app.classList.toggle('sheet-full', ui.sheet === 'full');
+  if (!['low', 'half', 'full'].includes(ui.sheet)) ui.sheet = 'half';
+  if (isPhone() && !app.classList.contains('dragging')) app.style.setProperty('--sheet-h', sheetHeights()[ui.sheet] + 'px');
+  app.classList.toggle('sheet-low', isPhone() && ui.sheet === 'low');
 }
 $('#btn-tl').addEventListener('click', () => { ui.tl = app.classList.contains('tl-min') ? 'open' : 'min'; saveUi(); applyUi(); });
 function grip(node, onMove) {
@@ -210,36 +244,60 @@ function grip(node, onMove) {
     node.addEventListener('pointermove', mv); node.addEventListener('pointerup', up);
   });
 }
-grip($('#side-grip'), (e) => { ui.sideW = Math.round(Math.max(300, Math.min(Math.min(640, window.innerWidth - 440), window.innerWidth - e.clientX))); });
-grip($('#tl-grip'), (e) => { ui.tlH = Math.round(Math.max(60, Math.min(Math.min(440, window.innerHeight * 0.55), window.innerHeight - e.clientY))); ui.tl = 'open'; });
-// phone: drag the sheet's grip up for more room, down to see the picture big again (tap toggles)
+grip($('#side-grip'), (e) => { ui.sideW = Math.round(Math.max(320, Math.min(Math.min(640, window.innerWidth - 620), window.innerWidth - 10 - e.clientX))); });
+grip($('#tl-grip'), (e) => { ui.tlH = Math.round(Math.max(70, Math.min(Math.min(440, window.innerHeight * 0.5), window.innerHeight - 10 - e.clientY))); ui.tl = 'open'; });
+// phone: drag the top of the sheet (grip or play bar) to resize it; it snaps to low / half / full.
+// A tap on the grip steps between half and full.
 {
-  const g = $('#sheet-grip'); let y0 = null;
-  g.addEventListener('pointerdown', (e) => { y0 = e.clientY; g.setPointerCapture(e.pointerId); });
-  g.addEventListener('pointerup', (e) => {
-    if (y0 == null) return; const dy = e.clientY - y0; y0 = null;
-    ui.sheet = Math.abs(dy) < 8 ? (ui.sheet === 'full' ? 'half' : 'full') : dy < 0 ? 'full' : 'half';
-    saveUi(); applyUi(); layout();
-  });
+  let d = null;
+  const start = (e) => {
+    if (!isPhone() || e.button > 0) return;
+    if (e.target.closest('#transport') && e.target.closest('button, #mini')) return;
+    d = { y: e.clientY, h: $('#side').getBoundingClientRect().height, moved: false, id: e.pointerId, node: e.currentTarget, t: performance.now() };
+    try { d.node.setPointerCapture(e.pointerId); } catch { /* gone */ }
+  };
+  const move = (e) => {
+    if (!d) return; const dy = e.clientY - d.y;
+    if (!d.moved && Math.abs(dy) < 6) return;
+    if (!d.moved) { d.moved = true; app.classList.add('dragging'); }
+    const S = sheetHeights();
+    app.style.setProperty('--sheet-h', Math.max(S.low - 20, Math.min(S.full + 20, d.h - dy)) + 'px');
+  };
+  const end = (e) => {
+    if (!d) return;
+    const S = sheetHeights();
+    if (!d.moved) { if (d.node.id === 'sheet-grip') ui.sheet = ui.sheet === 'full' ? 'half' : ui.sheet === 'half' ? 'full' : 'half'; }
+    else {
+      const h = d.h - (e.clientY - d.y), v = (e.clientY - d.y) / Math.max(1, performance.now() - d.t);
+      const order = ['low', 'half', 'full'];
+      let best = order.reduce((a, k) => (Math.abs(S[k] - h) < Math.abs(S[a] - h) ? k : a), 'half');
+      if (Math.abs(v) > 0.6) { const i = order.indexOf(ui.sheet) + (v < 0 ? 1 : -1); best = order[Math.max(0, Math.min(2, i))]; }
+      ui.sheet = best;
+    }
+    app.classList.remove('dragging'); d = null; saveUi(); applyUi(); layout();
+  };
+  for (const n of [$('#sheet-grip'), $('#transport')]) {
+    n.addEventListener('pointerdown', start); n.addEventListener('pointermove', move);
+    n.addEventListener('pointerup', end); n.addEventListener('pointercancel', end);
+  }
 }
 function layout() {
   const wrap = $('#stage-wrap'), vp = $('#viewport'), a = ASPECTS[state.project ? state.project.aspect : '16:9'];
-  if (isPhone() && !app.classList.contains('present')) {
-    const want = Math.round(Math.min(window.innerHeight * (ui.sheet === 'full' ? 0.2 : 0.4), (window.innerWidth - 16) / a + 16));
-    if (wrap.style.height !== want + 'px') wrap.style.height = want + 'px';
-  } else wrap.style.height = '';
-  const pad = app.classList.contains('present') ? 0 : isPhone() ? 16 : 28;
-  const W = wrap.clientWidth - pad, H = wrap.clientHeight - pad;
+  const cs = getComputedStyle(wrap), pres = app.classList.contains('present');
+  const W = wrap.clientWidth - (pres ? 0 : parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight));
+  const H = wrap.clientHeight - (pres ? 0 : parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom));
   let w = W, h = W / a; if (h > H) { h = H; w = H * a; }
+  w = Math.max(40, w); h = Math.max(40, h);
   vp.style.width = Math.floor(w) + 'px'; vp.style.height = Math.floor(h) + 'px';
+  vp.classList.toggle('tiny', w < 200 || h < 200); // no room for the chips
   world.stage.engine.resize();
 }
 new ResizeObserver(() => layout()).observe($('#stage-wrap'));
-window.addEventListener('resize', () => layout());
+window.addEventListener('resize', () => { applyUi(); layout(); refreshPanel(); });
 
 // ---------- transport ----------
 const timeline = mountTimeline($('#timeline'), ctx);
-const playBtn = $('#btn-play'), timeLabel = $('#time-label');
+const playBtn = $('#btn-play'), timeCur = $('#time-cur'), timeTot = $('#time-tot'), mini = $('#mini');
 function setTime(t) {
   state.t = Math.max(0, Math.min(duration(state.project), t));
   if (playing) { stopPlay(); startPlay(); }
@@ -251,7 +309,7 @@ function startPlay() {
 }
 function stopPlay() { playing = false; playIcons(); stop(); }
 function playIcons() {
-  playBtn.replaceChildren(icon(playing ? 'pause' : 'play', 17)); playBtn.title = playing ? 'Pause (Space)' : 'Play (Space)';
+  playBtn.replaceChildren(icon(playing ? 'pause' : 'play', 18)); playBtn.title = playing ? 'Pause (Space)' : 'Play (Space)';
   $('#pr-play').replaceChildren(icon(playing ? 'pause' : 'play', 22));
 }
 playBtn.addEventListener('click', () => (playing ? stopPlay() : startPlay()));
@@ -259,6 +317,18 @@ $('#btn-start').addEventListener('click', () => setTime(0));
 $('#btn-addcue').addEventListener('click', () => ctx.addCue());
 $('#btn-prevcue').addEventListener('click', () => ctx.stepCue(-1));
 $('#btn-nextcue').addEventListener('click', () => ctx.stepCue(1));
+// phone: the thin scrub line in the play bar, with a tick per cue
+{
+  let on = false;
+  const seek = (e) => { const r = mini.getBoundingClientRect(); setTime(((e.clientX - r.left) / Math.max(1, r.width)) * duration(state.project)); };
+  mini.addEventListener('pointerdown', (e) => { on = true; mini.setPointerCapture(e.pointerId); seek(e); });
+  mini.addEventListener('pointermove', (e) => on && seek(e));
+  mini.addEventListener('pointerup', () => { on = false; });
+}
+function miniCues() {
+  const D = duration(state.project);
+  mini.querySelector('.cues').replaceChildren(...state.project.cues.map((c) => el('i', { style: { left: (c.t / D) * 100 + '%' } })));
+}
 
 // ---------- full-screen preview: only the picture; tap to show the controls ----------
 const presentUi = $('#present-ui'); let fadeT = 0;
@@ -288,11 +358,11 @@ function showKeys() {
   const K = [['Space', 'Play / pause'], ['F', 'Full-screen preview'], ['Esc', 'Leave full screen / close'], ['T', 'Show / hide the timeline'],
     ['⌘Z', 'Undo'], ['⇧⌘Z', 'Redo'], ['⌘D', 'Duplicate object'], ['⌫', 'Delete the selected object, cue or light event'],
     ['M', 'Add a camera cue here'], ['J  /  K', 'Previous / next cue'], ['L', 'Add a light hit here'], ['Home', 'Go to the start'],
-    ['1 – 5', 'Objects · Look · Light · Camera · Export'], ['?', 'This list']];
+    ['1 – 5', 'Scene · Style · Light · Motion · Song'], ['E', 'Export'], ['?', 'This list']];
   openOverlay(el('div', { class: 'box' }, el('h3', {}, 'Keyboard shortcuts'),
     el('div', { class: 'keys' }, ...K.flatMap(([k, t]) => [el('kbd', {}, k), el('span', {}, t)])),
     el('h4', {}, 'Controls'),
-    el('p', { class: 'hint' }, 'Drag a pink number sideways to change it (hold Shift for fine steps), or click it to type. Double-click a slider to reset it. Drag the edge of the panel or the top of the timeline to resize them.'),
+    el('p', { class: 'hint' }, 'Drag a number tile sideways to change it (hold Shift for fine steps), or click the number to type. Double-click a tile to reset it. Drag the edge of the panel or the top of the timeline to resize them.'),
     el('div', { class: 'btns' }, button('Close', closeOverlay))));
 }
 $('#btn-help').addEventListener('click', showKeys);
@@ -338,14 +408,15 @@ document.addEventListener('keydown', (e) => {
     if (k === 'f') { e.preventDefault(); present() ? exitPresent() : enterPresent(); return; }
     if (k === 't') { $('#btn-tl').click(); return; }
     if (e.key === '?') { showKeys(); return; }
-    if ('12345'.includes(e.key) && e.key.length === 1) { state.tab = ['objects', 'look', 'light', 'camera', 'export'][+e.key - 1]; showTab(); return; }
+    if ('12345'.includes(e.key) && e.key.length === 1) { state.tab = TABS[+e.key - 1]; showTab(); return; }
+    if (k === 'e') { openExport(); return; }
   }
   if (e.code === 'Space') { e.preventDefault(); playing ? stopPlay() : startPlay(); }
   else if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); ctx.duplicate(); }
   else if (e.key === 'Delete' || e.key === 'Backspace') {
-    if (state.tab === 'camera' && state.cue) { e.preventDefault(); ctx.deleteCue(); }
-    else if (state.tab === 'light' && state.ev) { e.preventDefault(); ctx.deleteEvent(); }
+    if ((state.tab === 'motion' || state.tab === 'song') && state.cue && !(state.tab === 'song' && state.ev)) { e.preventDefault(); ctx.deleteCue(); }
+    else if (state.tab === 'song' && state.ev) { e.preventDefault(); ctx.deleteEvent(); }
     else if (state.sel) { e.preventDefault(); ctx.remove(); }
   }
   else if (!mod && e.key.toLowerCase() === 'm') ctx.addCue();
@@ -447,12 +518,16 @@ $('#btn-menu').addEventListener('click', showProjects);
 $('#proj-name').addEventListener('click', showProjects);
 
 // ---------- overlays ----------
-function openOverlay(node, sheet = false) { songOpen = false; overlay.replaceChildren(node); overlay.classList.toggle('sheet-mode', sheet); overlay.hidden = false; }
-function closeOverlay() { overlay.hidden = true; overlay.replaceChildren(); songOpen = false; }
-// The Song sheet stays open while you edit it, so it redraws after each change.
-let songOpen = false;
-function openSong() { openOverlay(el('div', { class: 'sheet' }, ...songSheet(ctx).filter(Boolean)), true); songOpen = true; }
-$('#btn-song').addEventListener('click', openSong);
+function openOverlay(node, sheet = false) { exportOpen = false; overlay.replaceChildren(node); overlay.classList.toggle('sheet-mode', sheet); overlay.hidden = false; }
+function closeOverlay() { overlay.hidden = true; overlay.replaceChildren(); exportOpen = false; }
+// The Export sheet stays open while you edit it, so it redraws after each change.
+let exportOpen = false;
+function openExport() {
+  const sh = el('div', { class: 'sheet export-sheet' }, el('div', { class: 'sheethead' }, el('h3', {}, 'Export'), el('button', { class: 'btn icon', title: 'Close', onclick: closeOverlay }, icon('x', 16))), ...exportPanel(ctx).filter(Boolean));
+  openOverlay(sh, true); pairTiles(sh); exportOpen = true;
+}
+$('#btn-song').addEventListener('click', () => { state.tab = 'song'; showTab(); });
+$('#btn-export').addEventListener('click', () => openExport());
 overlay.addEventListener('click', (e) => { if (e.target === overlay && !exporting) closeOverlay(); });
 let toastTimer;
 function toast(msg) {
@@ -530,15 +605,17 @@ world.stage.engine.runRenderLoop(() => {
     world.stage.engine.setHardwareScalingLevel(world.stage.baseScale * boost);
     $('#draft-badge').hidden = boost <= 1.01;
   }
-  timeLabel.textContent = `${fmtTime(state.t)} / ${fmtTime(duration(state.project))}`;
-  if (present()) $('#pr-time').textContent = timeLabel.textContent;
+  const D = duration(state.project);
+  timeCur.textContent = fmtTime(state.t); timeTot.textContent = '/ ' + fmtTime(D);
+  if (present()) $('#pr-time').textContent = `${fmtTime(state.t)} / ${fmtTime(D)}`;
+  { const f = Math.min(1, state.t / D) * 100 + '%'; mini.children[1].style.width = f; mini.lastElementChild.style.left = f; }
   timeline.draw();
   if (now - lastUi > 120) {
     lastUi = now; for (const fn of ticks) if (fn !== timeline.draw) fn();
     // the Light tab edits the rhythm of the cue under the playhead: follow it
     const active = sortedCues(state.project).filter((c) => c.t <= state.t + 1e-3).pop();
     const id = active ? active.id : '';
-    if (id !== activeCue) { activeCue = id; if (['light', 'objects', 'camera', 'look'].includes(state.tab) && !panelEl.contains(document.activeElement)) refreshPanel(); }
+    if (id !== activeCue) { activeCue = id; if (['light', 'scene', 'motion', 'style'].includes(state.tab) && !panelEl.contains(document.activeElement)) refreshPanel(); }
   }
 });
 
@@ -561,7 +638,8 @@ onChange(async (kind) => {
   if (state.ev && !selectedEvent()) state.ev = null;
   $('#proj-name').textContent = state.project.name;
   applyUi(); layout(); refreshPanel(); reportErrors();
-  if (songOpen && !overlay.contains(document.activeElement)) openSong();
+  if (exportOpen && !(overlay.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), select, textarea'))) openExport();
+  miniCues();
 });
 
 // ---------- boot ----------

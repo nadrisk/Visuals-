@@ -63,7 +63,7 @@ export function mountTimeline(canvas, ctx) {
         const h = Math.max(1, v * amp); g.fillRect(x, mid - h, 1, h * 2);
       }
     } else if (!p.cues.length) {
-      g.fillStyle = '#5a5a68'; g.textAlign = 'center'; g.fillText('Add a song with ♪ Song · press M or ◆+ to drop a cue', W / 2, top + (H - top) / 2 + 4);
+      g.fillStyle = '#5a5a68'; g.textAlign = 'center'; g.fillText('Add a song in the Song tab · press ◆+ to drop a cue', W / 2, top + (H - top) / 2 + 4);
     }
     // cues: segments + diamonds
     const cues = sortedCues(p), cy = RULER + CUE_H / 2;

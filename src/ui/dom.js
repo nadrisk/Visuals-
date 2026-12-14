@@ -1,5 +1,5 @@
-// Small UI kit. Rows look like After Effects' Effect Controls: label on the left, control on the
-// right, blue "scrubby" numbers you can drag sideways (or tap to type).
+// Small UI kit, Bento style: every setting is a rounded tile in a two-column grid. Numbers are
+// big value tiles you drag sideways; choices and lists are wide tiles.
 import { live, settle, commit } from '../core/state.js';
 import { icon } from './icons.js';
 
@@ -7,7 +7,7 @@ import { icon } from './icons.js';
 const SEC_ICON = { place: 'place', text: 'text', extrude: 'layers', bloom: 'sparkle', surface: 'surface', detail: 'detail', arrange: 'shapes',
   cluster: 'cluster', cljoin: 'plus', palette: 'look', cmotion: 'wave', bg: 'color', floor: 'layers', air: 'wave', grade: 'sliders',
   key: 'light', rhythm: 'zap', events: 'bulb', hits: 'music', cues: 'cue', move: 'orbit', camera: 'camera', fx: 'glitch', output: 'film',
-  lfos: 'lfo', Mood: 'look', Setups: 'bulb', Emitters: 'light', Shot: 'camera', Preset: 'film', Tempo: 'music' };
+  lfos: 'lfo', Music: 'music', Mood: 'look', Setups: 'bulb', Emitters: 'light', Shot: 'camera', Preset: 'film', Tempo: 'music' };
 const secIcon = (k) => { const n = SEC_ICON[k] || SEC_ICON[String(k).split('-')[0]]; return n ? el('b', { class: 'sic' }, icon(n, 14)) : null; };
 
 export function el(tag, attrs = {}, ...kids) {
@@ -33,41 +33,56 @@ export function button(label, onclick, cls = '') { return el('button', { class: 
 
 const decimals = (step) => (String(step).split('.')[1] || '').length;
 
-// Number with a slider. Dragging the blue number works like After Effects.
+// A value tile (Bento): label on top, a big number, and a level that fills left to right.
+// Drag sideways anywhere on the tile to change it (Shift = fine), tap the number to type,
+// double-tap / double-click the tile to reset. Dragging up or down still scrolls the panel.
 export function slider(label, get, set, { min = 0, max = 1, step = 0.01, unit = '', def = null } = {}) {
-  if (def == null && min < 0 && max > 0) def = 0; // two-way sliders reset to the middle
+  if (def == null && min < 0 && max > 0) def = 0; // two-way values reset to the middle
   const clamp = (v) => Math.min(max, Math.max(min, Math.round(v / step) * step));
   const fmt = (v) => Number(v).toFixed(decimals(step)) + unit;
-  const range = el('input', { type: 'range', min, max, step, value: get() });
-  const num = el('span', { class: 'scrub', title: 'Drag sideways, or tap to type' + (def != null ? ' · double-tap the slider to reset' : '') }, fmt(get()));
-  const fill = (v) => range.style.setProperty('--p', ((v - min) / (max - min || 1)) * 100 + '%');
-  const apply = (v) => { v = clamp(v); live(() => set(v)); range.value = v; num.textContent = fmt(v); fill(v); };
+  const num = el('span', { class: 'scrub', title: 'Tap to type' }, fmt(get()));
+  const lvl = el('i', { class: 'lvl' });
+  const p0 = min < 0 && max > 0 ? -min / (max - min) : 0;
+  const fill = (v) => {
+    const p = Math.max(0, Math.min(1, (v - min) / (max - min || 1)));
+    lvl.style.left = Math.min(p, p0) * 100 + '%'; lvl.style.width = Math.abs(p - p0) * 100 + '%';
+    lvl.classList.toggle('neg', p < p0);
+  };
+  const apply = (v) => { v = clamp(v); live(() => set(v)); num.textContent = fmt(v); fill(v); };
   fill(get());
-  range.addEventListener('input', () => apply(parseFloat(range.value)));
-  range.addEventListener('change', settle);
-  if (def != null) {
-    let lastTap = 0;
-    const reset = () => { apply(def); settle(); };
-    range.addEventListener('dblclick', reset);
-    range.addEventListener('pointerup', (e) => { if (e.pointerType !== 'touch') return; const n = performance.now(); if (n - lastTap < 320) reset(); lastTap = n; });
-  }
-  let drag = null;
-  num.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, v: get(), moved: false }; num.setPointerCapture(e.pointerId); });
-  num.addEventListener('pointermove', (e) => {
-    if (!drag) return; const dx = e.clientX - drag.x;
-    if (Math.abs(dx) > 3) drag.moved = true;
-    if (drag.moved) apply(drag.v + (dx / 180) * (max - min) * (e.shiftKey ? 0.1 : 1));
+  const t = el('div', { class: 'row vt', title: 'Drag sideways to change' + (def != null ? ' · double-tap to reset' : '') }, lvl, el('label', {}, label), el('div', { class: 'ctl' }, num));
+  const typeIn = () => {
+    const inp = el('input', { type: 'number', value: Number(get().toFixed(decimals(step))), step, class: 'num-edit', inputmode: 'decimal' });
+    num.replaceWith(inp); inp.focus(); inp.select();
+    const done = () => { const v = parseFloat(inp.value); if (!isNaN(v)) { apply(v); settle(); } inp.replaceWith(num); };
+    inp.addEventListener('blur', done); inp.addEventListener('keydown', (e) => e.key === 'Enter' && inp.blur());
+  };
+  const reset = () => { if (def == null) return; apply(def); settle(); };
+  let d = null, lastTap = 0;
+  t.addEventListener('pointerdown', (e) => {
+    if (e.button > 0 || e.target.closest('.keybtn, input')) return;
+    d = { x: e.clientX, y: e.clientY, v: get(), w: Math.max(220, t.clientWidth * 1.5), moved: false, id: e.pointerId };
   });
-  num.addEventListener('pointerup', () => {
-    if (drag && !drag.moved) {
-      const inp = el('input', { type: 'number', value: get(), step, class: 'num-edit', inputmode: 'decimal' });
-      num.replaceWith(inp); inp.focus(); inp.select();
-      const done = () => { const v = parseFloat(inp.value); if (!isNaN(v)) { apply(v); settle(); } inp.replaceWith(num); };
-      inp.addEventListener('blur', done); inp.addEventListener('keydown', (e) => e.key === 'Enter' && inp.blur());
-    } else settle();
-    drag = null;
+  t.addEventListener('pointermove', (e) => {
+    if (!d) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (!d.moved) {
+      if (Math.abs(dx) > 5 && Math.abs(dx) > Math.abs(dy)) { d.moved = true; d.x = e.clientX; try { t.setPointerCapture(d.id); } catch { /* gone */ } t.classList.add('drag'); return; }
+      if (Math.abs(dy) > 8) d = null;
+      return;
+    }
+    apply(d.v + (dx / d.w) * (max - min) * (e.shiftKey ? 0.1 : 1));
   });
-  return row(label, range, num);
+  t.addEventListener('pointerup', (e) => {
+    if (!d) return;
+    if (d.moved) { settle(); t.classList.remove('drag'); }
+    else if (e.target.closest('.scrub')) typeIn();
+    else if (e.pointerType === 'touch') { const n = performance.now(); if (n - lastTap < 320) reset(); lastTap = n; }
+    d = null;
+  });
+  t.addEventListener('pointercancel', () => { if (d && d.moved) settle(); t.classList.remove('drag'); d = null; });
+  t.addEventListener('dblclick', (e) => { if (!e.target.closest('.scrub, input, .keybtn')) reset(); });
+  return t;
 }
 
 export function seg(label, options, get, set) {
@@ -94,7 +109,7 @@ export function color(label, get, set) {
 export function toggle(label, get, set) {
   const inp = el('input', { type: 'checkbox', class: 'switch', checked: !!get() });
   inp.addEventListener('change', () => commit(() => set(inp.checked)));
-  return row(label, inp);
+  return el('label', { class: 'row tt' + (get() ? ' on' : '') }, el('span', { class: 'tlab' }, label), el('div', { class: 'ctl' }, inp));
 }
 
 // Options whose text reads "Group · item" are grouped under their group when group is on.
@@ -120,14 +135,14 @@ export function textInput(label, get, set, { multiline = false } = {}) {
 
 // Turn dial: drag around the circle. Snaps to 15° unless "free" is on.
 export function dial(label, get, set, { snap = () => true } = {}) {
-  const S = 64, c = el('canvas', { width: S * 2, height: S * 2, class: 'dial', style: { width: S + 'px', height: S + 'px' } });
+  const S = 52, c = el('canvas', { width: S * 2, height: S * 2, class: 'dial', style: { width: S + 'px', height: S + 'px' } });
   const num = el('span', { class: 'scrub' });
   const draw = () => {
     const g = c.getContext('2d'), a = (get() * Math.PI) / 180;
     g.clearRect(0, 0, S * 2, S * 2);
-    g.lineWidth = 4; g.strokeStyle = '#33333d'; g.beginPath(); g.arc(S, S, S - 8, 0, Math.PI * 2); g.stroke();
-    g.strokeStyle = '#ff5d93'; g.lineWidth = 6; g.beginPath(); g.moveTo(S, S); g.lineTo(S + Math.sin(a) * (S - 14), S - Math.cos(a) * (S - 14)); g.stroke();
-    g.fillStyle = '#ff9a3c'; g.beginPath(); g.arc(S, S, 6, 0, Math.PI * 2); g.fill();
+    g.lineWidth = 4; g.strokeStyle = '#2e2e38'; g.beginPath(); g.arc(S, S, S - 6, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = '#ff6a8a'; g.lineWidth = 7; g.lineCap = 'round'; g.beginPath(); g.moveTo(S + Math.sin(a) * 10, S - Math.cos(a) * 10); g.lineTo(S + Math.sin(a) * (S - 14), S - Math.cos(a) * (S - 14)); g.stroke();
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(S, S, 7, 0, Math.PI * 2); g.fill();
     num.textContent = Math.round(get()) + '°';
   };
   const at = (e) => {
@@ -141,7 +156,7 @@ export function dial(label, get, set, { snap = () => true } = {}) {
   c.addEventListener('pointermove', (e) => on && at(e));
   c.addEventListener('pointerup', () => { on = false; settle(); });
   draw();
-  return row(label, c, num);
+  return el('div', { class: 'row dt' }, el('label', {}, label), el('div', { class: 'ctl' }, num, c));
 }
 
 export function fileButton(label, accept, multiple, onfiles, cls = '') {

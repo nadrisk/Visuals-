@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#0e0e12" />
+  <meta name="theme-color" content="#0c0c10" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icon.png" />
   <title>nadrisk studio</title>
@@ -14,15 +14,17 @@
 <body>
   <div id="app">
     <header id="topbar">
-      <div class="brand"><b class="logo"></b>nadrisk<span>studio</span><button id="proj-name" title="Projects"></button></div>
-      <div class="top-actions">
+      <div class="brand pill"><b class="logo"></b><span class="bname">nadrisk</span><button id="proj-name" title="Projects"></button></div>
+      <span class="grow"></span>
+      <div class="top-actions pill">
         <button id="btn-undo" data-icon="undo" title="Undo (⌘Z)"></button>
         <button id="btn-redo" data-icon="redo" title="Redo (⇧⌘Z)"></button>
         <button id="btn-help" data-icon="keyboard" class="desk" title="Keyboard shortcuts (?)"></button>
         <button id="btn-menu" data-icon="menu" title="Projects"></button>
-        <button id="btn-export" class="primary">Export</button>
       </div>
+      <button id="btn-export" data-icon="export" title="Export video or still">Export</button>
     </header>
+    <aside id="outliner"></aside>
     <main id="stage-wrap">
       <div id="viewport">
         <canvas id="render-canvas"></canvas>
@@ -39,28 +41,29 @@
         <button id="pr-exit" data-icon="unfull" data-size="20" title="Exit full screen (Esc)"></button>
       </div>
     </main>
-    <div id="transport">
-      <button id="btn-start" data-icon="start" title="Go to start (Home)"></button>
-      <button id="btn-play" class="playbtn" data-icon="play" title="Play (Space)"></button>
-      <span id="time-label">0:00.0</span>
-      <button id="btn-song" data-icon="music" data-size="14" title="Song, tempo and length">Song</button>
-      <span class="grow"></span>
-      <button id="btn-prevcue" data-icon="prev" title="Previous cue (J)"></button>
-      <button id="btn-addcue" class="addcue" data-icon="addcue" title="Add cue at playhead (M)"></button>
-      <button id="btn-nextcue" data-icon="next" title="Next cue (K)"></button>
-      <button id="btn-tl" data-icon="down" title="Show / hide the timeline (T)"></button>
-    </div>
     <div id="timeline-wrap"><div id="tl-grip" class="hgrip" title="Drag to resize"></div><canvas id="timeline"></canvas></div>
     <div id="side">
-      <nav id="tabs">
-        <button data-tab="objects" data-icon="objects" class="active">Objects</button>
-        <button data-tab="look" data-icon="look">Look</button>
-        <button data-tab="light" data-icon="light">Light</button>
-        <button data-tab="camera" data-icon="camera">Camera</button>
-        <button data-tab="export" data-icon="export">Export</button>
-      </nav>
+      <div id="sheet-grip" title="Drag up for more room, down for a bigger picture"><b></b></div>
+      <div id="transport">
+        <button id="btn-start" class="desk" data-icon="start" title="Go to start (Home)"></button>
+        <button id="btn-play" class="playbtn" data-icon="play" title="Play (Space)"></button>
+        <span id="time-label"><b id="time-cur">0:00.0</b><span id="time-tot"></span></span>
+        <div id="mini" title="Drag to move through the song"><i class="tk"></i><i class="fl"></i><span class="cues"></span><i class="ph"></i></div>
+        <button id="btn-song" class="desk" data-icon="music" data-size="14" title="Song, tempo, cues and light events">Song</button>
+        <span class="grow desk-flex"></span>
+        <button id="btn-prevcue" data-icon="prev" title="Previous cue (J)"></button>
+        <button id="btn-addcue" class="addcue" data-icon="addcue" title="Add cue at playhead (M)"></button>
+        <button id="btn-nextcue" data-icon="next" title="Next cue (K)"></button>
+        <button id="btn-tl" class="desk" data-icon="down" title="Show / hide the timeline (T)"></button>
+      </div>
       <section id="panel"></section>
-      <div id="sheet-grip" title="Drag up for more room"><b></b></div>
+      <nav id="tabs">
+        <button data-tab="scene" data-icon="shapes" class="active"><span>Scene</span></button>
+        <button data-tab="style" data-icon="look"><span>Style</span></button>
+        <button data-tab="light" data-icon="light"><span>Light</span></button>
+        <button data-tab="motion" data-icon="orbit"><span>Motion</span></button>
+        <button data-tab="song" data-icon="music"><span>Song</span></button>
+      </nav>
       <div id="side-grip" class="vgrip" title="Drag to resize"></div>
     </div>
   </div>

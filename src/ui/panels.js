@@ -1,4 +1,4 @@
-// The five tabs: Objects, Look, Light, Camera, Export, plus the Song sheet.
+// The five tabs: Scene, Style, Light, Motion, Song. Export opens as a sheet from the top bar.
 // Main controls stay open; settings used less often fold away (and the app remembers what you open).
 import { el, row, hint, section, button, slider, seg, tiles, color, toggle, select, textInput, dial, fileButton, fold, more, choice, fxCard, keyButton, setFold, foldOpen } from './dom.js';
 import { icon } from './icons.js';
@@ -38,8 +38,9 @@ const tipBtn = (kid, title, fn, cls = '') => { const b = button(kid, fn, cls); b
 const lit = (sec, on) => { if (on && sec) sec.classList.add('live'); return sec; };
 
 // ---------- Objects ----------
-export function objectsPanel(ctx) {
-  const p = state.project, o = selected(), objs = ctx.world.objects, out = [];
+// The object list: on phone at the top of the Scene tab, on Mac in the column on the left.
+export function objectList(ctx) {
+  const p = state.project, objs = ctx.world.objects, out = [];
   out.push(el('div', { class: 'bar' },
     button(['＋ Add'], () => addSheet(ctx), 'primary big'),
     el('span', { class: 'grow' }),
@@ -69,11 +70,16 @@ export function objectsPanel(ctx) {
     for (const m of ms) { listed.add(m.id); if (open) rows.push(layer(m, true)); }
   }
   out.push(el('div', { class: 'layers' }, ...rows, p.objects.length ? null : hint('Empty scene. Press ＋ Add to start.')));
+  return out;
+}
+
+export function objectsPanel(ctx) {
+  const p = state.project, o = selected(), objs = ctx.world.objects, out = ctx.desk() ? [] : objectList(ctx);
   const arrangeAll = p.objects.filter((x) => !x.cluster).length > 1 ? fold('arrange', 'Arrange all', false, null,
     el('div', { class: 'chips' }, ...ARRANGE.map(([k, l]) => el('button', { class: 'chip2', onclick: () => commit((q) => arrange(q, objs, k)) }, l)))) : null;
   const CL = (p.clusters || []).find((q) => q.id === state.sel);
   if (CL) { out.push(...clusterPanel(ctx, CL)); return out; }
-  if (!o) { out.push(hint('Tap an object in the viewer or the list to edit it.'), arrangeAll); return out; }
+  if (!o) { out.push(hint(ctx.desk() ? 'Click an object in the viewer or the Scene list to edit it.' : 'Tap an object in the viewer or the list to edit it.'), arrangeAll); return out; }
 
   // name + duplicate / delete in one line, then what is keyed at the current cue
   const name = el('input', { value: o.name });
@@ -567,8 +573,6 @@ export function lightPanel(ctx) {
       slider('Snap ↔ Glow', () => rig.glow, (v) => { rig.glow = v; }, { min: 0, max: 1, step: 0.01 }),
       toggle('Flash-safe', () => rig.flashSafe, (v) => { rig.flashSafe = v; }),
       hint('Flash-safe keeps flashes to 3 per second or slower.'))));
-  out.push(...eventSections(ctx));
-
   out.push(fold('key', 'Key light & shadows', false, L.shadows === false ? 'no shadows' : '',
     slider('Brightness', () => L.brightness, (v) => { L.brightness = v; }, { min: 0, max: 2, step: 0.01 }),
     slider('Ambient', () => L.ambient ?? 1, (v) => { L.ambient = v; }, { min: 0, max: 1.6, step: 0.01, def: 1 }),
@@ -664,25 +668,11 @@ const nearestHeight = (e) => HEIGHTS.reduce((a, b) => (Math.abs(b[2] - e) < Math
 export function cameraPanel(ctx) {
   const p = state.project, cues = sortedCues(p), out = [];
   const c = selectedCue() || cues.filter((q) => q.t <= state.t + 1e-3).pop() || null;
-  out.push(fold('cues', 'Cues', true, cues.length ? String(cues.length) : '',
-    cues.length ? el('div', { class: 'layers' }, ...cues.map((q) =>
-      el('div', { class: 'layer' + (c && q.id === c.id ? ' on' : ''), onclick: () => { ctx.selectCue(q.id); ctx.setTime(q.t); } },
-        el('i', {}, '◆'), el('span', {}, `${fmtTime(q.t)}  ${q.name}`), el('small', {}, `${label(MOVES, q.move || 'none') === 'None' ? '' : label(MOVES, q.move) + ' · '}${TRANS_LABEL[q.trans]}`)))) :
-      hint('Each cue is a camera setup at a point in the song; the camera travels from cue to cue.'),
-    btns(
-      button('◆ Add cue here', () => ctx.addCue(), 'primary'),
-      button('Auto cues', () => ctx.autoCues()),
-      cues.length ? button('Clear all', () => { if (confirm('Remove all cues?')) commit((q) => { q.cues = []; }); }, 'danger') : null),
-    more('cues',
-      seg('Snap', [['bar', 'Bar'], ['beat', 'Beat'], ['off', 'Off']], () => p.cam.snap, (v) => { p.cam.snap = v; }),
-      slider('Drift', () => p.cam.drift, (v) => { p.cam.drift = v; }, { min: 0, max: 8, step: 0.1, unit: '°/s' }),
-      toggle('Loop', () => p.cam.loop, (v) => { p.cam.loop = v; }))));
-
   if (!c) {
     out.push(section('Shot',
       el('div', { class: 'chips' }, ...SHOTS.map(([, l, v]) =>
         el('button', { class: 'chip2', onclick: () => { ctx.addCue(); const q = selectedCue(); if (q) commit(() => Object.assign(q, v)); } }, l))),
-      hint('Pick a shot to start: it adds a cue at the playhead.')));
+      hint('Pick a shot to start: it adds a cue at the playhead. All cues are listed in the Song tab.')));
     out.push(lfoSection('cam'));
     return out;
   }
@@ -790,15 +780,15 @@ function lfoSection(tab, objId = null) {
     mine.length < MAX_LFOS && targets.length ? btns(button('＋ Add LFO', () => commit(() => { p.lfos.push(newLfo({ target: first })); }))) : null), mine.length > 0);
 }
 
-// ---------- Song sheet (from the ♪ button by the play controls) ----------
-export function songSheet(ctx) {
-  const p = state.project, s = p.song, rig = p.rig, out = [el('h3', {}, 'Song')];
+// ---------- Song: the music, tempo, cues and light events (and on phone, the timeline) ----------
+export function songPanel(ctx) {
+  const p = state.project, s = p.song, rig = p.rig, out = [];
   const songBtn = (text, cls) => fileButton(text, 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac', false, (f) => ctx.loadSong(f[0]), cls);
   if (!s) {
-    out.push(section(null, songBtn('Add song', 'primary big'), hint('MP3, WAV or M4A. The video length follows the song.')));
-    out.push(section(null, slider('Length', () => p.length, (v) => { p.length = v; }, { min: 4, max: 180, step: 1, unit: ' s' })));
+    out.push(section('Music', btns(songBtn('Add song', 'primary big')), hint('MP3, WAV or M4A. The video length follows the song.'),
+      slider('Length', () => p.length, (v) => { p.length = v; }, { min: 4, max: 180, step: 1, unit: ' s' })));
   } else {
-    out.push(section(null,
+    out.push(section('Music',
       row('File', el('span', { class: 'val' }, s.name)),
       row('Length', el('span', { class: 'val' }, fmtTime(s.duration))),
       audio.buffer ? null : hint('Song file is missing on this device. Add it again.'),
@@ -817,7 +807,22 @@ export function songSheet(ctx) {
       slider('Hats', () => rig.sens.hats, (v) => { rig.sens.hats = v; }, { min: 0, max: 1, step: 0.01 }),
       hint('Higher catches quieter hits. The ticks on the timeline show what reacts.')));
   }
-  out.push(btns(button('Done', ctx.closeOverlay, 'primary')));
+  const cues = sortedCues(p), c = selectedCue() || cues.filter((q) => q.t <= state.t + 1e-3).pop() || null;
+  out.push(lit(fold('cues', 'Cues', true, cues.length ? String(cues.length) : '',
+    cues.length ? el('div', { class: 'layers' }, ...cues.map((q) =>
+      el('div', { class: 'layer' + (c && q.id === c.id ? ' on' : ''), onclick: () => { ctx.selectCue(q.id); ctx.setTime(q.t); } },
+        el('i', {}, '◆'), el('span', {}, `${fmtTime(q.t)}  ${q.name}`), el('small', {}, `${label(MOVES, q.move || 'none') === 'None' ? '' : label(MOVES, q.move) + ' · '}${TRANS_LABEL[q.trans]}`)))) :
+      hint('Each cue is a camera setup at a point in the song; the camera travels from cue to cue. Edit a cue’s camera in Motion.'),
+    btns(
+      button('◆ Add cue here', () => ctx.addCue(), 'primary'),
+      button('Auto cues', () => ctx.autoCues()),
+      cues.length ? button('Clear all', () => { if (confirm('Remove all cues?')) commit((q) => { q.cues = []; }); }, 'danger') : null),
+    more('cues',
+      seg('Snap', [['bar', 'Bar'], ['beat', 'Beat'], ['off', 'Off']], () => p.cam.snap, (v) => { p.cam.snap = v; }),
+      slider('Drift', () => p.cam.drift, (v) => { p.cam.drift = v; }, { min: 0, max: 8, step: 0.1, unit: '°/s' }),
+      toggle('Loop', () => p.cam.loop, (v) => { p.cam.loop = v; }))), cues.length > 0));
+
+  out.push(...eventSections(ctx));
   return out;
 }
 
@@ -860,4 +865,4 @@ export function exportPanel(ctx) {
   ];
 }
 
-export const PANELS = { objects: objectsPanel, look: lookPanel, light: lightPanel, camera: cameraPanel, export: exportPanel };
+export const PANELS = { scene: objectsPanel, style: lookPanel, light: lightPanel, motion: cameraPanel, song: songPanel };
