@@ -3,7 +3,7 @@
 // Placement: ground = sits exactly on the floor, float = hovers at a height that can never reach the floor. Objects only turn around the vertical axis, so these
 // rules are exact.
 import {
-  MeshBuilder, TransformNode, PBRMaterial, Color3, Vector3, Quaternion, Matrix, Texture, FilesInputStore, ImportMeshAsync, VertexBuffer, Plane,
+  MeshBuilder, TransformNode, PBRMaterial, Color3, Vector3, Quaternion, Matrix, Texture, FilesInputStore, ImportMeshAsync, VertexBuffer, Plane, ShadowDepthWrapper,
 } from './bjs.js';
 import { buildText, extrudeLoops, imageLoops } from './extrude.js';
 import { makeMaterial, applySurface, surfaceColors, RAINBOW } from './materials.js';
@@ -27,9 +27,17 @@ function place(node, p) {
   node.setEnabled(p.sz > 1e-3); if (!(p.sz > 1e-3)) return;
   node.scaling.setAll(p.sz); node.rotation.set(p.rx || 0, p.ry, p.rz || 0); node.position.set(p.x, p.y, p.z);
 }
+// Shadows are drawn with a plain shader that knows nothing of bends, spikes or slice cuts, so a
+// changed shape would cast the shadow of the untouched model (a dark ghost of it). While a material
+// changes the shape, its shadow is drawn with the material's own shader instead. Off otherwise: it costs more.
+function shadowFollow(m, on) {
+  if (on && !m.shadowDepthWrapper) m.shadowDepthWrapper = new ShadowDepthWrapper(m, m.getScene());
+  else if (!on && m.shadowDepthWrapper) { m.shadowDepthWrapper.dispose(); m.shadowDepthWrapper = null; }
+}
 function setDeform(m, D, dv, n, bv = null, det = null) {
   const k3 = det ? det.k3 : 0, kp = det ? det.kp : 0;
   const toon = m.preset === 'toon', rb = RAINBOW[m.preset];
+  shadowFollow(m, !!(m.cap || dv || bv || k3));
   if (!dv && !bv && !k3 && !kp && !toon && !rb) { if (m.deform) { m.deform.on = false; m.deform.pat = false; m.deform.toon = false; m.deform.setRainbow(null); } return; }
   const P = deformOf(m), a = ((D && D.angle) || 0) * D2R;
   P.on = !!(dv || bv || k3); P.pat = !!kp; P.toon = toon; P.setRainbow(rb ? [rb[0], rb[1], rb[2], 0] : null); P.h = [n.hx, n.hy, n.hz];

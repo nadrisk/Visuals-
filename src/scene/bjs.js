@@ -25,6 +25,7 @@ export { SpotLight } from '@babylonjs/core/Lights/spotLight.js';
 export { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight.js';
 export { PointLight } from '@babylonjs/core/Lights/pointLight.js';
 export { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.js';
+export { ShadowDepthWrapper } from '@babylonjs/core/Materials/shadowDepthWrapper.js';
 export { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline.js';
 export { PostProcess } from '@babylonjs/core/PostProcesses/postProcess.js';
 export { PassPostProcess } from '@babylonjs/core/PostProcesses/passPostProcess.js';

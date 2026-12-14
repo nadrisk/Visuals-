@@ -269,6 +269,10 @@ export class Stage {
       if (!this.ssao) {
         this.ssao = new SSAO2RenderingPipeline('ssao', this.scene, { ssaoRatio: 0.75, blurRatio: 1 }, [this.camera], true);
         this.ssao.radius = 1.2; this.ssao.totalStrength = 1.1; this.ssao.samples = 16; this.ssao.expensiveBlur = true; this.ssao.maxZ = 60;
+        // The shading pass draws plain shapes: leave out parts whose shape a material changes
+        // (slices, bends, spikes), or it shades their untouched outline (a ghost of the model).
+        const gb = this.scene.geometryBufferRenderer, mrt = gb && gb.getGBuffer();
+        if (mrt) mrt.getCustomRenderList = (i, list, len) => { const out = []; for (let k = 0; k < len; k++) { const m = list[k], mt = m.material; if (!mt || !mt.shadowDepthWrapper) out.push(m); } return out; };
       } else mgr.attachCamerasToRenderPipeline('ssao', this.camera);
     } else if (this.ssao) mgr.detachCamerasFromRenderPipeline('ssao', this.camera);
     this.worldSig = ''; // mirror resolution may change
