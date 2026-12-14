@@ -26,6 +26,7 @@ const ctx = {
     if (id && state.tab !== 'objects') { state.tab = 'objects'; showTab(); } else refreshPanel();
   },
   setTime: (t) => setTime(t),
+  refresh: () => refreshPanel(),
   showTab: (tab) => { state.tab = tab; showTab(); },
   onTick: (fn) => ticks.add(fn),
   openOverlay, closeOverlay, toast, openSong,
@@ -426,7 +427,7 @@ world.stage.engine.runRenderLoop(() => {
     // the Light tab edits the rhythm of the cue under the playhead: follow it
     const active = sortedCues(state.project).filter((c) => c.t <= state.t + 1e-3).pop();
     const id = active ? active.id : '';
-    if (id !== activeCue) { activeCue = id; if (['light', 'objects', 'camera'].includes(state.tab) && !panelEl.contains(document.activeElement)) refreshPanel(); }
+    if (id !== activeCue) { activeCue = id; if (['light', 'objects', 'camera', 'look'].includes(state.tab) && !panelEl.contains(document.activeElement)) refreshPanel(); }
   }
 });
 

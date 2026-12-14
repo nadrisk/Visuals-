@@ -262,7 +262,9 @@ export class Objects {
         c.node.rotation.set(0, (turn0 + q.rot + r.turn) * D2R, 0);
         c.node.position.set(px, f.base + k.lift + r.lift + q.y * grow + f.hy * k.size * r.size * show, pz);
       });
-      if (n.mat) applySurface(n.mat, o.material);
+      const cm = ctx.cm, mc = o.material.color;
+      n.col = cm && mc && cm.on('objects') ? cm(mc) : mc; // color motion
+      if (n.mat) applySurface(n.mat, n.col === mc ? o.material : { ...o.material, color: n.col });
       const S = activeSlice(o);
       if (S && !o.hidden) { this.ensurePieces(o, n, all.slice(0, offs.length)); this.placePieces(project, o, n, t, ctx, mods); } else if (n.pieces && n.pieces.length) this.clearPieces(n);
     }
@@ -319,7 +321,8 @@ export class Objects {
   placePieces(project, o, n, t, ctx, mods) {
     const S = o.slice, N = n.pieceN, L = sliceLayout(S, N, n.hx, n.hy, n.hz);
     const v = sliceValues(project, o, t, ctx, mods);
-    const mot = pieceMotion(S, L, v, t), cols = pieceColors(S, N, o.material.color, slicePalette(project));
+    const mot = pieceMotion(S, L, v, t), cols = pieceColors(S, N, n.col, slicePalette(project)), cmap = ctx.cm;
+    if (cmap && cmap.on('slices')) cols.forEach((c, i) => { if (c) cols[i] = cmap(c); });
     const D2 = Math.PI / 180;
     for (const P of n.pieces) {
       const p = L[P.i], m = mot[P.i], q = Quaternion.FromEulerAngles(m.rx * D2, m.ry * D2, m.rz * D2);
@@ -341,9 +344,9 @@ export class Objects {
       const col = cols[P.i];
       for (const cm of P.mats) {
         cm.clipPlane3 = a; cm.clipPlane4 = b;
-        if (cm.preset && cm.src === n.mat) { surfaceColors(cm, { ...o.material, color: col || o.material.color }); cm.bumpTexture = n.mat.bumpTexture; }
+        if (cm.preset && cm.src === n.mat) { surfaceColors(cm, { ...o.material, color: col || n.col }); cm.bumpTexture = n.mat.bumpTexture; }
         else cm.albedoColor = col ? Color3.FromHexString(col) : cm.src.albedoColor;
-        cm.cap.color = Color3.FromHexString(col || o.material.color || '#cccccc').scale(0.82);
+        cm.cap.color = Color3.FromHexString(col || n.col || '#cccccc').scale(0.82);
       }
     }
   }

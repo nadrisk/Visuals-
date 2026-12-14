@@ -11,7 +11,8 @@ import { assetSet } from '../core/store.js';
 import { separate, MIN_FLOAT, sliceValues } from '../scene/objects.js';
 import { SLICE_DIRS, SLICE_COLORS, SLICE_STYLES, MAX_PIECES, PIECE_BUDGET, focusWeight, pieceColors, slicePalette } from '../scene/slice.js';
 import { SURFACES, GLOWS, DETAILS } from '../scene/materials.js';
-import { PALETTES, paletteFromImage, applyPalette, swatchCSS } from '../scene/palette.js';
+import { PALETTE_GROUPS, myPalettes, addMyPalette, removeMyPalette, findPalette, paletteFromImage, applyPalette, swatchCSS } from '../scene/palette.js';
+import { CM_MODES, CM_BARS, CM_PARTS, isLookKeyed, lookValue } from '../scene/colormotion.js';
 import { GRADES } from '../scene/stage.js';
 import { MOODS } from '../scene/lights.js';
 import { FONTS } from '../scene/extrude.js';
@@ -252,20 +253,15 @@ async function storeAsset(files) {
 }
 
 // ---------- Look: mood, palette, background, floor, grade ----------
-export function lookPanel() {
+export function lookPanel(ctx) {
   const p = state.project, L = p.look, w = p.world, G = p.grade, out = [];
   out.push(section('Mood',
     tiles(Object.entries(MOODS), () => L.mood, (v) => {
       L.mood = v; Object.assign(p.world, MOODS[v].world);
       const c = MOODS[v].rig; p.emitters.forEach((e, i) => { if (e.place !== 'front') e.color = c[i % c.length]; });
     })));
-  const palKey = p.look.palette ? Object.keys(PALETTES).find((k) => PALETTES[k].colors.join() === p.look.palette.join()) : null;
-  out.push(fold('palette', 'Palette', false, palKey ? PALETTES[palKey].label : p.look.palette ? 'from image' : '',
-    tiles(Object.entries(PALETTES).map(([k, v]) => [k, { label: v.label, swatch: swatchCSS(v.colors) }]), () => palKey, (k) => applyPalette(p, PALETTES[k].colors)),
-    fileButton('🖼 Palette from image…', 'image/*', false, async ([f]) => {
-      try { const cols = await paletteFromImage(f); commit(() => applyPalette(p, cols)); } catch (e) { alert('Could not read that image: ' + e.message); }
-    }, 'big'),
-    hint('Recolors objects, background, floor and lights in one go.')));
+  out.push(palettePanel(ctx, p));
+  out.push(colorMotionPanel(ctx, p));
   out.push(fold('bg', 'Background', true, null,
     seg(null, [['gradient', 'Gradient'], ['radial', 'Radial'], ['solid', 'Solid'], ['image', 'Image']], () => w.bg, (v) => { w.bg = v; }),
     w.bg === 'gradient' || w.bg === 'radial' ? color(w.bg === 'radial' ? 'Center' : 'Top', () => w.bgTop, (v) => { w.bgTop = v; }) : null,
@@ -289,6 +285,58 @@ export function lookPanel() {
       slider('Vignette', () => G.vignette, setG('vignette'), { min: 0, max: 1, step: 0.01 }),
       slider('Grain', () => G.grain, setG('grain'), { min: 0, max: 1, step: 0.01 }))));
   return out;
+}
+
+// Palette: filter chips (Zawada-inspired · Classic · Mine), then the colors as swatch strips.
+let palGroup = null;
+function palettePanel(ctx, p) {
+  const cur = findPalette(p.look.palette), mine = myPalettes();
+  const group = palGroup || (cur && cur.group) || 'zawada';
+  const groups = [...PALETTE_GROUPS.map(([k, l]) => [k, l]), ['mine', `Mine${mine.length ? ' ' + mine.length : ''}`]];
+  const pick = (cols) => commit(() => applyPalette(p, cols));
+  const strip = (key, label, cols, del) => el('button', { class: 'pal' + (cur && cur.key === key ? ' on' : ''), title: label, onclick: () => pick(cols) },
+    el('i', { style: { background: swatchCSS(cols) } }), el('span', {}, label),
+    del ? el('b', { class: 'pal-x', title: 'Delete this palette', onclick: (e) => { e.stopPropagation(); removeMyPalette(key); ctx.refresh(); } }, '✕') : null);
+  const items = group === 'mine' ? mine.map((m) => strip(m.id, m.label, m.colors, true))
+    : Object.entries(PALETTE_GROUPS.find(([k]) => k === group)[2]).map(([k, v]) => strip(k, v.label, v.colors));
+  const saveCur = p.look.palette && cur && !cur.group;
+  return fold('palette', 'Palette', false, cur ? cur.label : '',
+    el('div', { class: 'chips' }, ...groups.map(([k, l]) => el('button', { class: 'chip2' + (group === k ? ' on' : ''), onclick: () => { palGroup = k; ctx.refresh(); } }, l))),
+    items.length ? el('div', { class: 'pals' }, ...items) : hint('Palettes you make from images land here.'),
+    group === 'mine' && saveCur ? button('＋ Save the current colors', () => { addMyPalette(p.look.palette); ctx.refresh(); }) : null,
+    fileButton('🖼 Palette from image…', 'image/*', false, async ([f]) => {
+      try {
+        const cols = await paletteFromImage(f), name = f.name.replace(/\.[^.]+$/, '').slice(0, 18);
+        addMyPalette(cols, name); palGroup = 'mine'; pick(cols);
+      } catch (e) { alert('Could not read that image: ' + e.message); }
+    }, 'big'),
+    hint('Recolors objects, background, floor and lights in one go.'));
+}
+
+// Color motion: colors drift through the palette or around the color wheel. Mode and speed key per cue.
+function colorMotionPanel(ctx, p) {
+  const C = p.look.cm, c = activeCue();
+  const keyed = (k, r) => {
+    if (!c) return r;
+    const anim = isLookKeyed(p, k), here = !!(c.look && k in c.look);
+    return keyButton(r, here ? 'here' : anim ? 'other' : null, () => {
+      const v = lookValue(p, k, c.t);
+      commit(() => { if (here) { delete c.look[k]; if (!Object.keys(c.look).length) delete c.look; } else c.look = { ...c.look, [k]: v }; });
+      ctx.setTime(c.t);
+    });
+  };
+  const val = (k) => (isLookKeyed(p, k) && c ? lookValue(p, k, c.t) : C[k]);
+  const put = (k) => (v) => {
+    if (isLookKeyed(p, k) && c) { if (Math.abs(state.t - c.t) > 1e-3) ctx.setTime(c.t); c.look = { ...c.look, [k]: v }; } else C[k] = v;
+  };
+  const mode = val('mode'), anyOn = mode !== 'off' || isLookKeyed(p, 'mode');
+  const note = mode === 'off' ? (anyOn ? 'keyed' : 'Off') : `${CM_MODES.find(([k]) => k === mode)[1]} · ${val('bars')} bar${val('bars') > 1 ? 's' : ''}`;
+  return fold('cmotion', 'Color motion', true, note,
+    keyed('mode', seg('Mode', CM_MODES, () => mode, put('mode'))),
+    anyOn ? keyed('bars', seg('Cycle', CM_BARS.map((b) => [b, String(b)]), () => val('bars'), put('bars'))) : null,
+    anyOn ? el('div', { class: 'chips' }, ...CM_PARTS.map(([k, l]) =>
+      el('button', { class: 'chip2' + (C[k] !== false ? ' on' : ''), onclick: () => commit(() => { C[k] = C[k] === false; }) }, l))) : null,
+    mode === 'off' ? null : hint(mode === 'hue' ? 'One turn of the color wheel per cycle.' : 'One loop through the palette per cycle.'));
 }
 
 // ---------- Light ----------

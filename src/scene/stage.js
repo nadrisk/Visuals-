@@ -134,7 +134,7 @@ export class Stage {
   rotateEnv(rad) { this.envRot = rad; if (this.env) this.env.rotationY = rad; }
 
   syncWorld(w) {
-    const sig = [w.bg, w.bgTop, w.bgBottom, w.floor, w.floorColor, this.cfg.mirror].join('|');
+    const sig = [w.bg, w.bgTop, w.bgBottom].join('|');
     if (sig !== this.worldSig) {
       this.worldSig = sig;
       const ctx = this.bgTex.getContext(), N = 256;
@@ -142,8 +142,10 @@ export class Stage {
       g.addColorStop(0, w.bg === 'solid' ? w.bgBottom : w.bgTop); g.addColorStop(1, w.bgBottom);
       ctx.fillStyle = g; ctx.fillRect(0, 0, N, N); this.bgTex.update();
       const b = hex(w.bgBottom); this.scene.clearColor = new Color4(b.r, b.g, b.b, 1);
-      this.buildFloor(w);
     }
+    const fsig = [w.floor, this.cfg.mirror].join('|');
+    if (fsig !== this.floorSig) { this.floorSig = fsig; this.buildFloor(w); }
+    if (this.floor && w.floorColor !== this.floorCol) { this.floorCol = w.floorColor; this.floor.material.albedoColor = hex(w.floorColor); }
     this.syncBgImage(w);
   }
 
