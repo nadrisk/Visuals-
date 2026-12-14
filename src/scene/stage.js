@@ -25,6 +25,53 @@ void main(void) {
   gl_FragColor = vec4(c.rgb * vig, c.a);
 }`;
 
+// Endless zoom and glitch, in one pass that only runs while needed.
+// Endless zoom: four copies of the picture at sizes spread over a wide range, each growing and
+// fading so that one replaces the next: the zoom never runs out.
+ShaderStore.ShadersStore.lensfxFragmentShader = `
+precision highp float;
+varying vec2 vUV;
+uniform sampler2D textureSampler;
+uniform float zPhase, zAmt, gKind, gAmt, gSeed, uT, aspect;
+float hash(float x, float s) { return fract(sin(x * 127.1 + s * 311.7) * 43758.5453); }
+vec2 mirror(vec2 u) { return 1.0 - abs(1.0 - mod(abs(u), 2.0)); }
+void main(void) {
+  vec2 uv = vUV; vec2 off = vec2(0.0);
+  if (gKind > 0.5 && gKind < 1.5) {
+    vec2 p = uv - 0.5; p.x *= aspect;
+    float r = length(p), a = atan(p.y, p.x) + uT * 0.15, n = floor(mix(3.0, 9.0, gAmt)), seg = 6.28318 / n;
+    a = mod(a, seg); a = abs(a - seg * 0.5);
+    p = vec2(cos(a), sin(a)) * r; p.x /= aspect; uv = mirror(p + 0.5);
+  } else if (gKind > 1.5 && gKind < 2.5) {
+    float band = floor(uv.y * 36.0), h = hash(band, gSeed);
+    if (h < gAmt * 0.55) uv.x = mix(uv.x, hash(band + 7.0, gSeed), clamp(0.3 + 0.7 * gAmt, 0.0, 0.95));
+    else uv.x += (hash(band + 3.0, gSeed) - 0.5) * 0.04 * gAmt;
+    off = vec2(0.012 * gAmt, 0.0);
+  } else if (gKind > 2.5) {
+    float s = 0.5 + 0.32 * sin(uT * 0.6), d = uv.x - s;
+    uv.x = s + d * mix(1.0, 0.02, gAmt * smoothstep(0.0, 0.5, abs(d)));
+    uv.y += sin(uv.x * 9.0 + uT * 1.7) * 0.02 * gAmt;
+    off = vec2(0.0, 0.006 * gAmt);
+  }
+  vec3 col;
+  if (zAmt > 0.001) {
+    vec3 acc = texture2D(textureSampler, uv).rgb * 1e-3; float tot = 1e-3;
+    for (int k = 0; k < 4; k++) {
+      float l = (float(k) + zPhase) / 4.0, S = exp(mix(log(0.16), log(3.2), l));
+      vec2 q = 0.5 + (uv - 0.5) / S;
+      vec2 c = (q - 0.5) * 2.0; c.x *= aspect;
+      float e = 1.0 - smoothstep(0.35 * aspect, 1.05 * aspect, length(c));
+      float w = sin(3.14159 * l); w = w * w * e;
+      acc += texture2D(textureSampler, clamp(q, 0.0, 1.0)).rgb * w; tot += w;
+    }
+    col = mix(texture2D(textureSampler, uv).rgb, acc / tot, zAmt);
+  } else {
+    col = vec3(texture2D(textureSampler, uv + off).r, texture2D(textureSampler, uv).g, texture2D(textureSampler, uv - off).b);
+  }
+  gl_FragColor = vec4(col, 1.0);
+}`;
+const GLITCH_KIND = { none: 0, kaleido: 1, smear: 2, slit: 3 };
+
 // ⚡ Fast keeps everything light enough for live preview; ✨ Hyperreal spends time on quality.
 export const MODES = {
   fast: { shadow: 1024, mirror: 512, ssao: false, ss: 1 },
@@ -73,6 +120,15 @@ export class Stage {
       fx.setFloat('strength', this.fish); fx.setFloat('tanC', this.fishTan); fx.setFloat('aspect', this.engine.getAspectRatio(cam));
     };
     cam.detachPostProcess(this.fishPP);
+    this.lfx = null; this.lfxOn = false;
+    this.lfxPP = new PostProcess('lensfx', 'lensfx', ['zPhase', 'zAmt', 'gKind', 'gAmt', 'gSeed', 'uT', 'aspect'], null, 1, cam);
+    this.lfxPP.onApply = (fx) => {
+      const L = this.lfx || {};
+      fx.setFloat('zPhase', ((L.loop || 0) % 1 + 1) % 1); fx.setFloat('zAmt', L.loopAmt || 0);
+      fx.setFloat('gKind', GLITCH_KIND[L.glitch] || 0); fx.setFloat('gAmt', L.gamt || 0); fx.setFloat('gSeed', L.seed || 0);
+      fx.setFloat('uT', L.t || 0); fx.setFloat('aspect', this.engine.getAspectRatio(cam));
+    };
+    cam.detachPostProcess(this.lfxPP);
 
     this.bgTex = new DynamicTexture('bgTex', { width: 256, height: 256 }, scene, false);
     this.bgLayer = new Layer('bg', null, scene, true); this.bgLayer.texture = this.bgTex;
@@ -88,6 +144,8 @@ export class Stage {
     const cam = this.camera, want = (cam.fish || 0) > 0.002;
     this.fish = cam.fish || 0; this.fishTan = cam.fishTan || 1;
     if (want !== this.fishOn) { this.fishOn = want; if (want) cam.attachPostProcess(this.fishPP); else cam.detachPostProcess(this.fishPP); }
+    const L = (this.lfx = cam.fx || null), lw = !!L && (L.loopAmt > 0.002 || (L.glitch !== 'none' && L.gamt > 0.002));
+    if (lw !== this.lfxOn) { this.lfxOn = lw; if (lw) cam.attachPostProcess(this.lfxPP); else cam.detachPostProcess(this.lfxPP); }
   }
 
   setMode(mode) {

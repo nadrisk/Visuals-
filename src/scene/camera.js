@@ -30,14 +30,15 @@ export const SHOTS = [
 // How the camera moves while a cue plays (on top of travelling between cues).
 export const MOVES = [
   ['none', 'None'], ['still', 'Still'], ['orbit', 'Orbit'], ['push', 'Push in'], ['fall', 'Fall'], ['tumble', 'Tumble'],
-  ['skate', 'Skate'], ['pan', 'Pan'], ['tilt', 'Tilt'], ['whip', 'Whip'], ['vertigo', 'Vertigo'],
+  ['skate', 'Skate'], ['pan', 'Pan'], ['tilt', 'Tilt'], ['whip', 'Whip'], ['vertigo', 'Vertigo'], ['endless', 'Endless zoom'],
 ];
 export const MOVE_HINT = {
   none: 'No extra motion: the camera only drifts and travels between cues.',
   still: 'Like a painting: almost still, breathing very slightly.',
   orbit: 'Turntable: circles the subject. Negative speed goes the other way.',
   push: 'A continuous forward track toward the subject.',
-  fall: 'Endless zoom with a slow roll: falling and flying at once.',
+  fall: 'Dives toward the subject with a slow roll: falling and flying at once.',
+  endless: 'Zooms in forever: the picture keeps opening into itself. Negative speed zooms out.',
   tumble: 'Chaotic tumbling camera. Great for a break that breaks the rhythm.',
   skate: 'Handheld follow cam: circles fast and low with a bit of shake. Best with the Fisheye lens.',
   pan: 'The camera turns slowly across the scene.',
@@ -45,7 +46,13 @@ export const MOVE_HINT = {
   whip: 'A fast whip-pan that lands on this view.',
   vertigo: 'Dolly zoom: the subject stays the same size while the world stretches behind it. Negative speed squeezes it.',
 };
-export const defaultFx = () => ({ on: 'kick', zoom: 0, roll: 0, shake: 0, cuts: 0 });
+export const defaultFx = () => ({ on: 'kick', zoom: 0, roll: 0, shake: 0, cuts: 0, glitch: 'none', gamt: 0.5 });
+export const GLITCHES = [['none', 'None'], ['kaleido', 'Kaleido'], ['smear', 'Smear'], ['slit', 'Slit-scan']];
+export const GLITCH_HINT = {
+  kaleido: 'A turning kaleidoscope. Amount adds mirrors.',
+  smear: 'Rows tear and smear sideways, re-cut on every hit.',
+  slit: 'Stretches a moving slit of the picture into streaks.',
+};
 export const STUTTERS = [[0, 'Off'], [12, '12 fps'], [8, '8 fps'], [6, '6 fps']];
 
 export function newCue(t, v = {}) {
@@ -184,6 +191,7 @@ function moveMods(c, u, h, m) {
     case 'pan': m.yaw += 12 * s * (2 * smooth(u / Math.max(1, h)) - 1); break;
     case 'tilt': m.pitch += 10 * s * (2 * smooth(u / Math.max(1, h)) - 1); break;
     case 'whip': { const w = 0.32 / Math.max(0.2, Math.abs(s)), k = Math.min(1, u / w); m.yaw += 80 * Math.sign(s || 1) * (1 - k) ** 3; break; }
+    case 'endless': m.loop = 0.3 * s * u; m.loopAmt = 1; m.fov *= 1 - 0.04 * Math.sin(u * 0.4); break;
     case 'vertigo': {
       const f0 = m.fov0, f = Math.max(8, Math.min(115, f0 * Math.exp(0.12 * s * u)));
       m.dist *= Math.tan((f0 * D2R) / 2) / Math.tan((f * D2R) / 2); m.fov *= f / f0; m.keepSize = true; break;
@@ -208,7 +216,7 @@ function fxMods(fx, t, ctx, safe, m) {
 export function placeCamera(cam, project, objects, t, aspect, duration, ctx = null, safe = true, mods = null) {
   const st = cameraState(project, objects, t, duration, aspect);
   let cx, cy, cz, R, az, elev, d, fov, fit, fish = 0, roll = 0, tilt = 0, push = 1, guard = true;
-  const m = { az: 0, elev: 0, dist: 1, fov: 1, roll: 0, yaw: 0, pitch: 0, shake: 0, fov0: 45 };
+  const m = { az: 0, elev: 0, dist: 1, fov: 1, roll: 0, yaw: 0, pitch: 0, shake: 0, fov0: 45, loop: 0, loopAmt: 0, glitch: 'none', gamt: 0, gseed: 0 };
   if (st) {
     [cx, cy, cz, R, az, elev, d, fov, fit, fish, roll, tilt] = st.s; push = st.push; guard = push > 0.99;
     const cues = sortedCues(project);
@@ -222,8 +230,13 @@ export function placeCamera(cam, project, objects, t, aspect, duration, ctx = nu
       if (nx && nx.trans === 'glide') { const r = Math.min(1.5, h * 0.35); w *= 1 - smooth((u - (h - r)) / r); }
       if (i > 0 && c.trans === 'glide') w *= smooth(u / Math.min(0.6, h * 0.2));
       m.az *= w; m.elev *= w; m.roll *= w; m.yaw *= w; m.pitch *= w; m.shake *= w;
-      m.dist = 1 + (m.dist - 1) * w; m.fov = 1 + (m.fov - 1) * w;
+      m.dist = 1 + (m.dist - 1) * w; m.fov = 1 + (m.fov - 1) * w; m.loopAmt *= w;
       fxMods(c.fx, t, ctx, safe, m);
+      const F = c.fx || {};
+      if (F.glitch && F.glitch !== 'none' && F.gamt > 0) {
+        const hh = ctx ? trig(ctx, F.on, t, false) : { dt: 1e9, k: 0 }, env = hh.dt < 1e8 ? hh.v * Math.exp(-hh.dt / 0.2) : 0;
+        m.glitch = F.glitch; m.gamt = Math.min(1, F.gamt * (0.75 + 0.5 * env)); m.gseed = (hh.k || 0) + Math.floor(t * 8) * 0.37;
+      }
     }
   } else {
     const b = objects.bounds(project), v = project.view;
@@ -246,6 +259,7 @@ export function placeCamera(cam, project, objects, t, aspect, duration, ctx = nu
   }
   cam.fov = fov * D2R;
   cam.fish = Math.max(0, Math.min(1, fish)); cam.fishTan = fishTan(fov, aspect);
+  cam.fx = { loop: m.loop, loopAmt: m.loopAmt, glitch: m.glitch, gamt: m.gamt, seed: m.gseed, t };
   const a = az * D2R, e = elev * D2R;
   const C = new Vector3(cx, cy, cz);
   const pos = new Vector3(cx + Math.sin(a) * Math.cos(e) * dist, cy + Math.sin(e) * dist, cz - Math.cos(a) * Math.cos(e) * dist);

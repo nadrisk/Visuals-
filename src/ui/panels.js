@@ -5,7 +5,7 @@ import { floorPad } from './floorpad.js';
 import { state, commit, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
 import { RHYTHMS, RHYTHM_HINT, TRIGGERS, EVENT_TYPES, POSITIONS } from '../scene/rhythm.js';
 import { SETUPS, PLACES, PATHS, PATH_HINT, GLOWS as EMIT_GLOWS, MAX_EMITTERS, newEmitter } from '../scene/emitters.js';
-import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX } from '../scene/camera.js';
+import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX, GLITCHES, GLITCH_HINT } from '../scene/camera.js';
 import { audio, detectTempo } from '../core/audio.js';
 import { assetSet } from '../core/store.js';
 import { separate, MIN_FLOAT, sliceValues } from '../scene/objects.js';
@@ -526,13 +526,19 @@ export function cameraPanel(ctx) {
     c.move === 'none' ? null : hint(MOVE_HINT[c.move] || ''),
     c.move === 'none' ? null : slider('Speed', () => c.speed, (v) => { c.speed = v; }, { min: -3, max: 3, step: 0.05 })));
   const F = c.fx, active = ['zoom', 'roll', 'shake', 'cuts'].filter((k) => F[k] > 0).length + (c.stutter ? 1 : 0);
-  out.push(fold('fx', 'Beat FX', false, active ? `${active} on` : '',
+  const gl = F.glitch && F.glitch !== 'none';
+  out.push(fold('fx', 'FX', false, [gl ? label(GLITCHES, F.glitch) : '', active ? `${active} on the beat` : ''].filter(Boolean).join(' · '),
+    choice('Glitch', GLITCHES, () => F.glitch || 'none', (v) => { F.glitch = v; }),
+    gl ? hint(GLITCH_HINT[F.glitch]) : null,
+    gl ? slider('Amount', () => F.gamt, (v) => { F.gamt = v; }, { min: 0, max: 1, step: 0.01 }) : null,
+    el('div', { class: 'fxlabel' }, 'On the beat'),
     seg('On', TRIGGERS, () => F.on, (v) => { F.on = v; }),
     slider('Zoom punch', () => F.zoom, (v) => { F.zoom = v; }, { min: 0, max: 1, step: 0.01 }),
-    slider('Roll kick', () => F.roll, (v) => { F.roll = v; }, { min: 0, max: 1, step: 0.01 }),
     slider('Shake', () => F.shake, (v) => { F.shake = v; }, { min: 0, max: 1, step: 0.01 }),
-    slider('Beat cuts', () => F.cuts, (v) => { F.cuts = v; }, { min: 0, max: 1, step: 0.01 }),
-    seg('Stutter', STUTTERS, () => c.stutter, (v) => { c.stutter = v; })));
+    more('beatfx',
+      slider('Roll kick', () => F.roll, (v) => { F.roll = v; }, { min: 0, max: 1, step: 0.01 }),
+      slider('Beat cuts', () => F.cuts, (v) => { F.cuts = v; }, { min: 0, max: 1, step: 0.01 }),
+      seg('Stutter', STUTTERS, () => c.stutter, (v) => { c.stutter = v; }))));
   out.push(lfoSection());
   return out;
 }
