@@ -61,6 +61,20 @@ export const SETUPS = {
     make: () => [E({ place: 'front', color: '#ffffff', power: 0.5, size: 2, glow: 'none' }), E({ place: 'top', color: '#ffffff', power: 0.8, size: 2, glow: 'none' })],
     look: { brightness: 0.8, softness: 1, rim: 0.2, ambient: 1.4 },
   },
+  // flat, even, slightly too clean: a pale backdrop and light from straight above
+  uncanny: {
+    label: 'Uncanny stage', swatch: 'linear-gradient(#e4e6da,#b9bcab 70%,#a3a695)',
+    make: () => [E({ place: 'top', color: '#fbfff2', power: 0.9, size: 2.4, glow: 'none' }), E({ place: 'front', color: '#f2f6ff', power: 0.35, size: 2.4, glow: 'none' })],
+    look: { brightness: 0.75, softness: 1, rim: 0.1, ambient: 1.6, keyHeight: 82 },
+    world: { bg: 'gradient', bgTop: '#d9dccd', bgBottom: '#aeb1a0', floor: 'cyc', floorColor: '#c3c6b5' },
+  },
+  // one hard light from the side, nothing else: half the object falls into black
+  side: {
+    label: 'Side light on black', swatch: 'linear-gradient(90deg,#000 45%,#5a5a5a 70%,#fff)',
+    make: () => [E({ place: 'side', color: '#ffffff', power: 1.2, size: 0.6, glow: 'none' })],
+    look: { brightness: 1.3, softness: 0.1, rim: 0.15, ambient: 0.04, keyAngle: 88, keyHeight: 18 },
+    world: { bg: 'solid', bgTop: '#000000', bgBottom: '#000000', floor: 'matte', floorColor: '#050505' },
+  },
 };
 // what an old rig preset becomes
 export const RIG_TO_SETUP = { none: 'none', halo: 'halo', backline: 'backlight', overhead: 'shine', halobar: 'gradient' };

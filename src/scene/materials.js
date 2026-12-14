@@ -2,22 +2,26 @@
 // gloss and detail are applied every frame from the project, so sliders never rebuild anything.
 import { PBRMaterial, Color3, Texture } from './bjs.js';
 
+export const SURFACE_GROUPS = [['basic', 'Basic'], ['shiny', 'Shiny'], ['soft', 'Soft'], ['special', 'Special']];
 export const SURFACES = {
-  original: { label: 'Original', swatch: 'linear-gradient(135deg,#888,#ccc)', models: true },
-  matte: { label: 'Matte', swatch: '#9a97a3' },
-  gloss: { label: 'Gloss', swatch: 'radial-gradient(circle at 30% 30%,#fff,#bbb 30%,#555)' },
-  lacquer: { label: 'Lacquer', swatch: 'radial-gradient(circle at 30% 28%,#fff 0 6%,#ff5f8f 14%,#8a1035)' },
-  ceramic: { label: 'Ceramic', swatch: 'radial-gradient(circle at 30% 30%,#fff,#e8e4dc 35%,#9a958c)' },
-  rubber: { label: 'Rubber', swatch: 'radial-gradient(circle at 35% 30%,#6a6872,#2a2930 70%)' },
-  chrome: { label: 'Chrome', swatch: 'linear-gradient(160deg,#fff,#666 45%,#eee 55%,#333)' },
-  brushed: { label: 'Brushed', swatch: 'repeating-linear-gradient(90deg,#aaa 0 2px,#ccc 2px 3px,#999 3px 5px)' },
-  iridescent: { label: 'Iridescent', swatch: 'linear-gradient(135deg,#ffb3e6,#b3c7ff,#b3ffe0,#fff3b3)' },
-  pearl: { label: 'Pearl', swatch: 'radial-gradient(circle at 35% 30%,#fff,#f3ecf2 30%,#cfd6e8 60%,#b8aec4)' },
-  velvet: { label: 'Velvet', swatch: 'radial-gradient(circle at 70% 70%,#e0709a,#7a1a3d)' },
-  wax: { label: 'Wax', swatch: 'radial-gradient(circle at 35% 35%,#fff2d6,#e8b98a)' },
-  jelly: { label: 'Jelly', swatch: 'radial-gradient(circle at 35% 30%,#fff,#7affc8aa 30%,#1a9a6acc)' },
-  glass: { label: 'Glass', swatch: 'linear-gradient(135deg,#ffffff55,#a8d8ff88,#ffffff33)' },
-  neon: { label: 'Neon', swatch: 'radial-gradient(circle,#fff 0 15%,#ff3fb0 40%,#2a0018 75%)' },
+  original: { label: 'Original', group: 'basic', swatch: 'linear-gradient(135deg,#888,#ccc)', models: true },
+  matte: { label: 'Matte', group: 'basic', swatch: '#9a97a3' },
+  ceramic: { label: 'Ceramic', group: 'basic', swatch: 'radial-gradient(circle at 30% 30%,#fff,#e8e4dc 35%,#9a958c)' },
+  rubber: { label: 'Rubber', group: 'basic', swatch: 'radial-gradient(circle at 35% 30%,#6a6872,#2a2930 70%)' },
+  image: { label: 'Image', group: 'basic', swatch: 'conic-gradient(#ff6f9c 0 25%,#ffd36a 0 50%,#4cc9ff 0 75%,#7ad67a 0)' },
+  gloss: { label: 'Gloss', group: 'shiny', swatch: 'radial-gradient(circle at 30% 30%,#fff,#bbb 30%,#555)' },
+  lacquer: { label: 'Lacquer', group: 'shiny', swatch: 'radial-gradient(circle at 30% 28%,#fff 0 6%,#ff5f8f 14%,#8a1035)' },
+  chrome: { label: 'Chrome', group: 'shiny', swatch: 'linear-gradient(160deg,#fff,#666 45%,#eee 55%,#333)' },
+  brushed: { label: 'Brushed', group: 'shiny', swatch: 'repeating-linear-gradient(90deg,#aaa 0 2px,#ccc 2px 3px,#999 3px 5px)' },
+  velvet: { label: 'Velvet', group: 'soft', swatch: 'radial-gradient(circle at 70% 70%,#e0709a,#7a1a3d)' },
+  wax: { label: 'Wax', group: 'soft', swatch: 'radial-gradient(circle at 35% 35%,#fff2d6,#e8b98a)' },
+  flesh: { label: 'Flesh', group: 'soft', swatch: 'radial-gradient(circle at 35% 30%,#fff1ec 0 8%,#f0a8a0 30%,#b8505a 75%)' },
+  pearl: { label: 'Pearl', group: 'soft', swatch: 'radial-gradient(circle at 35% 30%,#fff,#f3ecf2 30%,#cfd6e8 60%,#b8aec4)' },
+  jelly: { label: 'Jelly', group: 'soft', swatch: 'radial-gradient(circle at 35% 30%,#fff,#7affc8aa 30%,#1a9a6acc)' },
+  iridescent: { label: 'Iridescent', group: 'special', swatch: 'linear-gradient(135deg,#ffb3e6,#b3c7ff,#b3ffe0,#fff3b3)' },
+  oilslick: { label: 'Oil slick', group: 'special', swatch: 'linear-gradient(135deg,#1a1030,#3a1a6a 30%,#0a6a6a 50%,#7a6a10 70%,#1a1030)' },
+  glass: { label: 'Glass', group: 'special', swatch: 'linear-gradient(135deg,#ffffff55,#a8d8ff88,#ffffff33)' },
+  neon: { label: 'Neon', group: 'special', swatch: 'radial-gradient(circle,#fff 0 15%,#ff3fb0 40%,#2a0018 75%)' },
 };
 // presets where the second slider means "glow" instead of "gloss"
 export const GLOWS = new Set(['neon']);
@@ -64,6 +68,16 @@ export function makeMaterial(name, preset, scene) {
       m.alpha = 0.18; m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND; m.useRadianceOverAlpha = true; m.useSpecularOverAlpha = true;
       m.metallicF0Factor = 2; m.environmentIntensity = 1.6; break;
     case 'neon': m.metallicF0Factor = 0.2; m.environmentIntensity = 0.2; break;
+    // skin: light passes through the thin parts, a wet sheen on top
+    case 'flesh':
+      m.metallicF0Factor = 0.6; m.subSurface.isTranslucencyEnabled = true; m.subSurface.translucencyIntensity = 0.9;
+      m.sheen.isEnabled = true; m.sheen.intensity = 0.35; m.sheen.roughness = 0.5;
+      m.clearCoat.isEnabled = true; m.clearCoat.intensity = 0.55; break;
+    // dark metal with a rainbow film, like oil on water
+    case 'oilslick':
+      m.metallic = 1; m.iridescence.isEnabled = true; m.iridescence.intensity = 1; m.iridescence.indexOfRefraction = 1.6;
+      m.iridescence.minimumThickness = 250; m.iridescence.maximumThickness = 1100; break;
+    case 'image': m.metallicF0Factor = 0.4; break;
   }
   m.preset = preset;
   return m;
@@ -88,6 +102,9 @@ export function surfaceColors(m, mat) {
     case 'glass': m.albedoColor = col; m.roughness = (1 - g) * 0.25; break;
     case 'jelly': m.albedoColor = col; m.subSurface.tintColor = col; m.roughness = (1 - g) * 0.3; break;
     case 'wax': m.albedoColor = Color3.Lerp(col, W, 0.15); m.subSurface.tintColor = col; m.roughness = 0.7 - g * 0.3; break;
+    case 'flesh': m.albedoColor = col; m.subSurface.tintColor = Color3.Lerp(col, new Color3(1, 0.25, 0.2), 0.5); m.sheen.color = Color3.Lerp(col, W, 0.6); m.roughness = 0.55 - g * 0.3; m.clearCoat.roughness = 0.35 - g * 0.3; break;
+    case 'oilslick': m.albedoColor = col.scale(0.18); m.roughness = (1 - g) * 0.25; break;
+    case 'image': m.albedoColor = Color3.Lerp(W, col, 0.25); m.roughness = 0.3 + (1 - g) * 0.6; break;
     case 'neon': m.albedoColor = col.scale(0.1); m.emissiveColor = col.scale(0.6 + g * 3); m.roughness = 0.35; break;
     default: m.albedoColor = col; m.roughness = 0.15 + (1 - g) * 0.4; if (m.clearCoat.isEnabled) m.clearCoat.roughness = (1 - g) * 0.2; // gloss
   }

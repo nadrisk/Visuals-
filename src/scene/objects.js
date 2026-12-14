@@ -8,7 +8,8 @@ import {
 import { buildText, extrudeLoops, imageLoops } from './extrude.js';
 import { makeMaterial, applySurface, surfaceColors } from './materials.js';
 import { assetGet } from '../core/store.js';
-import { arrayOffsets, keyState, keyValue, reaction, swapState, spinAngle } from './motion.js';
+import { arrayOffsets, keyState, keyValue, keyChoice, reaction, swapState, spinAngle } from './motion.js';
+import { setEvolve } from './evolve.js';
 import { modV, modUp, lfoMods } from './lfo.js';
 import { activeArray, activeMotion, activeSlice, activeDeform, activeEcho } from './effects.js';
 import { deformOf, deformValues } from './deform.js';
@@ -117,8 +118,10 @@ export class Objects {
     this.clearEchoes(n);
     this.clearPieces(n);
     this.clearCopies(n);
+    this.clearTwin(n);
     n.root.dispose(false, true);
-    if (n.mat) n.mat.dispose();
+    for (const m of (n.cache || new Map()).values()) m.dispose(false, false);
+    if (n.imgTex) n.imgTex.dispose();
   }
 
   async build(o, n) {
@@ -178,15 +181,79 @@ export class Objects {
     n.meshes = meshes; n.matPreset = null; n.ready = true;
   }
 
-  // Material; rebuilt only when the preset changes.
-  syncLook(o, n, project) {
-    const preset = o.material.preset === 'original' && !n.original ? 'gloss' : o.material.preset;
-    if (n.matPreset !== preset) {
-      if (n.mat) { n.mat.dispose(); n.mat = null; }
-      if (preset === 'original') for (const [m, mat] of n.original) m.material = mat;
-      else { n.mat = makeMaterial(o.id + '-mat', preset, this.scene); for (const m of n.meshes) m.material = n.mat; }
-      n.matPreset = preset;
+  // Materials: one per surface preset, kept once made, so a cue can switch surfaces instantly.
+  syncLook(o, n) { this.useSurface(o, n, this.presetOf(o, n, o.material.preset)); }
+  presetOf(o, n, p) { return p === 'original' && !n.original ? 'gloss' : p; }
+  getMat(o, n, preset) {
+    if (preset === 'original') return null;
+    n.cache = n.cache || new Map();
+    let m = n.cache.get(preset);
+    if (!m) { m = makeMaterial(`${o.id}-${preset}`, preset, this.scene); n.cache.set(preset, m); }
+    if (preset === 'image') this.ensureImage(o, n, m);
+    return m;
+  }
+  useSurface(o, n, preset) {
+    if (n.matPreset === preset) return;
+    n.mat = this.getMat(o, n, preset);
+    for (const m of n.meshes) m.material = n.mat || n.original.get(m);
+    n.matPreset = preset;
+  }
+  // Image surface: the picture is loaded once from the project's files and wrapped on the object.
+  ensureImage(o, n, m) {
+    const want = o.material.image || null;
+    if (n.imgId !== want) {
+      n.imgId = want;
+      if (n.imgTex) { n.imgTex.dispose(); n.imgTex = null; }
+      if (want) assetGet(want).then((a) => {
+        if (!a || n.imgId !== want) return;
+        const url = URL.createObjectURL(a.files[0].blob);
+        n.imgTex = new Texture(url, this.scene, false, false, Texture.TRILINEAR_SAMPLINGMODE, () => URL.revokeObjectURL(url));
+      });
     }
+    if (m.albedoTexture !== n.imgTex) m.albedoTexture = n.imgTex;
+  }
+
+  // ---- evolve: a second set of the object's meshes carrying the incoming surface ----
+  clearTwin(n) { if (n.twin) { n.twin.node.dispose(false, false); for (const u of n.twin.units.slice(1)) u.node.dispose(false, false); } n.twin = null; }
+  ensureTwin(o, n, units) {
+    const sig = [units.length, n.meshes.length, units.map((u) => u.node.uniqueId).join(',')].join('|');
+    if (n.twin && n.twin.sig === sig) return n.twin;
+    this.clearTwin(n);
+    const list = units.map((u, i) => {
+      const node = new TransformNode(`${o.id}-twin${i}`, this.scene); node.parent = u.node;
+      const meshes = n.meshes.map((m, k) => {
+        let cl;
+        if (i === 0) {
+          const sc = new Vector3(), q = new Quaternion(), tr = new Vector3(); m._dfRel[0].decompose(sc, q, tr);
+          cl = m.clone(`${m.name}-tw`, null, true); cl.scaling = sc; cl.rotationQuaternion = q; cl.position = tr; cl._dfRel = m._dfRel; cl.src = m;
+        } else {
+          const b = n.twinBase[k]; cl = b.createInstance(`${b.name}-tw${i}`);
+          cl.scaling = b.scaling.clone(); cl.rotationQuaternion = b.rotationQuaternion.clone(); cl.position = b.position.clone();
+        }
+        cl.parent = node; cl.isPickable = false; cl.receiveShadows = true; cl.renderOutline = false; cl.isVisible = true;
+        return cl;
+      });
+      if (i === 0) n.twinBase = meshes;
+      return { node, meshes };
+    });
+    n.twin = { sig, node: list[0].node, units: list };
+    return n.twin;
+  }
+  // Show the change from the current surface to `to` (u = 0..1), or hide it (to = null).
+  evolve(o, n, units, to, u, colorMat) {
+    const cur = this.matsOf(n, false);
+    if (!to) {
+      if (n.twin) for (const U of n.twin.units) U.node.setEnabled(false);
+      for (const m of cur) setEvolve(m, null);
+      n.twinMats = null; return;
+    }
+    const T = this.ensureTwin(o, n, units), tm = this.getMat(o, n, to);
+    for (const U of T.units) U.node.setEnabled(true);
+    n.twinBase.forEach((cl) => { cl.material = tm || n.original.get(cl.src); });
+    if (tm) applySurface(tm, colorMat);
+    n.twinMats = tm ? [tm] : [...new Set(n.original.values())];
+    for (const m of cur) setEvolve(m, 1, u);
+    for (const m of n.twinMats) setEvolve(m, 2, u);
   }
 
   // Footprint (circle on the floor) and vertical extent, for overlap checks and the floor pad.
@@ -288,8 +355,13 @@ export class Objects {
       P.forEach((p, i) => { const c = all[i]; if (c) place(c.node, p); });
       const cm = ctx.cm, mc = o.material.color;
       n.col = cm && mc && cm.on('objects') ? cm(mc) : mc; // color motion
-      if (n.mat) applySurface(n.mat, n.col === mc ? o.material : { ...o.material, color: n.col });
-      const S = activeSlice(o);
+      const kc = keyChoice(project, o.id, 'surface', t, o.material.preset); // surface keyed at cues
+      this.useSurface(o, n, this.presetOf(o, n, kc.v));
+      if (n.matPreset === 'image') this.ensureImage(o, n, n.mat);
+      const colorMat = n.col === mc ? o.material : { ...o.material, color: n.col };
+      if (n.mat) applySurface(n.mat, colorMat);
+      const S = activeSlice(o), to = kc.to !== undefined && !S ? this.presetOf(o, n, kc.to) : null;
+      this.evolve(o, n, all.slice(0, offs.length), to && to !== n.matPreset ? to : null, kc.u, colorMat);
       if (S && !o.hidden) { this.ensurePieces(o, n, all.slice(0, offs.length)); this.placePieces(project, o, n, t, ctx, mods); } else if (n.pieces && n.pieces.length) this.clearPieces(n);
       const D = activeDeform(o), dv = D ? deformValues(project, o, t, ctx, mods) : null;
       for (const m of this.matsOf(n)) setDeform(m, D, dv, n);
@@ -300,9 +372,11 @@ export class Objects {
   }
 
   // Every material the object draws with (its surface or the model's own, and slice pieces).
-  matsOf(n) {
+  matsOf(n, all = true) {
     const out = n.mat ? [n.mat] : n.original ? [...new Set(n.original.values())] : [];
+    if (!all) return out;
     for (const P of n.pieces || []) out.push(...P.mats);
+    if (n.twinMats) out.push(...n.twinMats);
     return out;
   }
 

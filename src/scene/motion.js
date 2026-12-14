@@ -63,6 +63,21 @@ export function keyValue(project, id, p, t, base, cues = sortedCues(project)) {
   }
   return val;
 }
+// A keyed choice (the surface): held from each cue. Before a glide or push cue that changes it, the
+// change is in progress: { v: from, to, u: 0..1 }. EVOLVE = longest change, in seconds.
+const EVOLVE = 1.6;
+export function keyChoice(project, id, p, t, base, cues = sortedCues(project)) {
+  let val = base;
+  for (let j = 0; j < cues.length; j++) {
+    const K = cues[j], k = K.objs && K.objs[id];
+    if (!k || !(p in k)) continue;
+    if (t >= K.t) { val = k[p]; continue; }
+    if (k[p] === val || K.trans === 'cut') return { v: val };
+    const tp = j > 0 ? cues[j - 1].t : 0, span = Math.min(EVOLVE, K.t - tp), u = (t - (K.t - span)) / span;
+    return u > 0 && span > 0 ? { v: val, to: k[p], u: smooth(u) } : { v: val };
+  }
+  return { v: val };
+}
 export const isKeyed = (project, id, p) => project.cues.some((c) => c.objs && c.objs[id] && p in c.objs[id]);
 
 export function keyState(project, id, t) {

@@ -10,7 +10,7 @@ import { audio, detectTempo } from '../core/audio.js';
 import { assetSet } from '../core/store.js';
 import { separate, MIN_FLOAT, sliceValues } from '../scene/objects.js';
 import { SLICE_DIRS, SLICE_COLORS, SLICE_STYLES, MAX_PIECES, PIECE_BUDGET, focusWeight, pieceColors, slicePalette } from '../scene/slice.js';
-import { SURFACES, GLOWS, DETAILS } from '../scene/materials.js';
+import { SURFACES, SURFACE_GROUPS, GLOWS, DETAILS } from '../scene/materials.js';
 import { PALETTE_GROUPS, myPalettes, addMyPalette, removeMyPalette, findPalette, paletteFromImage, applyPalette, swatchCSS } from '../scene/palette.js';
 import { CM_MODES, CM_BARS, CM_PARTS, isLookKeyed, lookValue } from '../scene/colormotion.js';
 import { GRADES } from '../scene/stage.js';
@@ -18,7 +18,7 @@ import { MOODS } from '../scene/lights.js';
 import { FONTS } from '../scene/extrude.js';
 import { RESOLUTIONS, FPS, exportRange } from '../export/exporter.js';
 import { ASPECTS } from '../scene/world.js';
-import { ARRAYS, MAX_COPIES, REACTIONS, REACTION_HINT, keyValue, isKeyed } from '../scene/motion.js';
+import { ARRAYS, MAX_COPIES, REACTIONS, REACTION_HINT, keyValue, keyChoice, isKeyed } from '../scene/motion.js';
 import { EFFECTS, addFx, removeFx, fxOn } from '../scene/effects.js';
 import { DEFORMS, DEFORM_HINT, deformRange } from '../scene/deform.js';
 import { ARRANGE, arrange } from '../scene/arrange.js';
@@ -85,9 +85,19 @@ export function objectsPanel(ctx) {
   // surface lives with the object it belongs to
   const M = o.material, D = M.detail, orig = M.preset === 'original';
   const opts = Object.entries(SURFACES).filter(([, s]) => !s.models || o.kind === 'model' || o.kind === 'extrude');
-  out.push(fold('surface', 'Surface', true, SURFACES[M.preset] ? SURFACES[M.preset].label : '',
-    tiles(opts, () => M.preset, (v) => { M.preset = v; }),
-    orig ? null : color('Color', () => M.color, (v) => { M.color = v; }),
+  const kc = activeCue(), shown = isKeyed(state.project, o.id, 'surface') && kc ? keyChoice(state.project, o.id, 'surface', kc.t, M.preset).v : M.preset;
+  const group = surfGroup || (SURFACES[shown] || {}).group || 'basic';
+  const surfKey = keyCtl(ctx, o, 'surface', SURFK, (get, set) => el('div', {},
+    el('div', { class: 'chips' }, ...SURFACE_GROUPS.map(([k, l]) => el('button', { class: 'chip2' + (group === k ? ' on' : ''), onclick: () => { surfGroup = k; ctx.refresh(); } }, l))),
+    el('div', { class: 'tiles small' }, ...opts.filter(([, s]) => s.group === group).map(([key, s]) =>
+      el('button', { class: 'tile' + (get() === key ? ' on' : ''), onclick: () => commit(() => set(key)) }, el('i', { style: { background: s.swatch } }), el('span', {}, s.label)))),
+    kc ? row(`At ${kc.name}`, el('span', { class: 'keynote' }, kc.objs && kc.objs[o.id] && 'surface' in kc.objs[o.id] ? 'changes here' : 'tap ◇ to change here')) : null));
+  out.push(fold('surface', 'Surface', true, SURFACES[shown] ? SURFACES[shown].label : '',
+    surfKey,
+    shown === 'image' ? fileButton(M.image ? 'Replace image…' : 'Choose image…', 'image/*', false, async (files) => {
+      const id = await storeAsset(files); commit(() => { M.image = id; });
+    }, 'big') : null,
+    orig ? null : color(shown === 'image' ? 'Tint' : 'Color', () => M.color, (v) => { M.color = v; }),
     orig ? null : slider(GLOWS.has(M.preset) ? 'Glow' : 'Gloss', () => M.gloss, (v) => { M.gloss = v; }, { min: 0, max: 1, step: 0.01 }),
     orig ? null : more('detail',
       choice('Detail', DETAILS, () => D.kind, (v) => { D.kind = v; }),
@@ -100,6 +110,7 @@ export function objectsPanel(ctx) {
   return out;
 }
 
+let surfGroup = null;
 // ---- the ◆ stopwatch ----
 const activeCue = () => sortedCues(state.project).filter((q) => q.t <= state.t + 1e-3).pop() || null;
 // Placement values that can be keyed. Keys hold the change from the object's own value.
@@ -109,12 +120,14 @@ const PKEYS = {
   lift: { base: (o) => o.lift || 0, setBase: (o, v) => { o.lift = v; }, toKey: (o, v) => v - (o.lift || 0), fromKey: (o, k) => (o.lift || 0) + k, neutral: () => 0 },
   show: { base: () => 1, setBase: () => {}, toKey: (o, v) => v, fromKey: (o, k) => k, neutral: () => 1 },
 };
+// The surface keys as a choice: held from each cue, evolving into the next on glide cues.
+const SURFK = { choice: true, base: (o) => o.material.preset, setBase: (o, v) => { o.material.preset = v; }, toKey: (o, v) => v, fromKey: (o, k) => k, neutral: (o) => o.material.preset };
 // A control with a ◆. With keys on this value, editing it keys the current cue (like After Effects).
 function keyCtl(ctx, o, key, def, build) {
   const P = state.project, c = activeCue(), anim = isKeyed(P, o.id, key);
   const here = !!(c && c.objs && c.objs[o.id] && key in c.objs[o.id]);
   const put = (v) => { c.objs = c.objs || {}; c.objs[o.id] = { ...c.objs[o.id], [key]: v }; };
-  const get = () => (anim && c ? def.fromKey(o, keyValue(P, o.id, key, c.t, def.neutral(o))) : def.base(o));
+  const get = () => (anim && c ? def.fromKey(o, def.choice ? keyChoice(P, o.id, key, c.t, def.neutral(o)).v : keyValue(P, o.id, key, c.t, def.neutral(o))) : def.base(o));
   const set = (v) => {
     if (anim && c) { if (Math.abs(state.t - c.t) > 1e-3) ctx.setTime(c.t); put(def.toKey(o, v)); } else def.setBase(o, v);
   };
@@ -372,6 +385,7 @@ export function lightPanel(ctx) {
       const mc = (MOODS[L.mood] || MOODS.studio).rig;
       p.emitters = SETUPS[v].make(mc.length > 1 ? mc : [...mc, '#7aa8ff']);
       Object.assign(L, { brightness: 1, rim: 1, ambient: 1 }, SETUPS[v].look);
+      if (SETUPS[v].world) Object.assign(p.world, SETUPS[v].world);
       openEmitter = 0;
     })));
   out.push(section('Emitters', ...emitterRows(p),
