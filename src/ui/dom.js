@@ -6,7 +6,7 @@ import { icon } from './icons.js';
 // Section icons, by fold key (or section title).
 const SEC_ICON = { place: 'place', text: 'text', extrude: 'layers', bloom: 'sparkle', surface: 'surface', detail: 'detail', arrange: 'shapes',
   cluster: 'cluster', cljoin: 'plus', clpieces: 'shapes', pattern: 'pattern', split: 'split', spots: 'pin', palette: 'look', cmotion: 'wave', bg: 'color', floor: 'layers', air: 'wave', grade: 'sliders',
-  key: 'light', rhythm: 'zap', events: 'bulb', hits: 'music', cues: 'cue', move: 'orbit', camera: 'camera', fx: 'glitch', output: 'film',
+  autocam: 'fx', key: 'light', rhythm: 'zap', events: 'bulb', hits: 'music', cues: 'cue', move: 'orbit', camera: 'camera', fx: 'glitch', output: 'film',
   lfos: 'lfo', Music: 'music', Mood: 'look', Setups: 'bulb', Emitters: 'light', Shot: 'camera', Preset: 'film', Tempo: 'music' };
 const secIcon = (k) => { const n = SEC_ICON[k] || SEC_ICON[String(k).split('-')[0]]; return n ? el('b', { class: 'sic' }, icon(n, 14)) : null; };
 

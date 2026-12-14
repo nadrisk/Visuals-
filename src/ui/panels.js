@@ -6,7 +6,7 @@ import { floorPad } from './floorpad.js';
 import { state, commit, live, settle, quiet, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
 import { RHYTHMS, RHYTHM_HINT, TRIGGERS, EVENT_TYPES, POSITIONS } from '../scene/rhythm.js';
 import { SETUPS, PLACES, PATHS, PATH_HINT, GLOWS as EMIT_GLOWS, MAX_EMITTERS, newEmitter } from '../scene/emitters.js';
-import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX, GLITCHES, GLITCH_HINT, LAYERS, LAYER_HINT, MOSH_DIRS, MOSH_BLOCKS, MOSH_RESETS, KSPINS, SYNCED, CYCLES, CYCLE_HINT, DIRS, VSTYLES } from '../scene/camera.js';
+import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX, GLITCHES, GLITCH_HINT, LAYERS, LAYER_HINT, MOSH_DIRS, MOSH_BLOCKS, MOSH_RESETS, KSPINS, SYNCED, CYCLES, CYCLE_HINT, DIRS, VSTYLES, AUTO_STYLES, AUTO_HINT } from '../scene/camera.js';
 import { audio, detectTempo } from '../core/audio.js';
 import { assetSet } from '../core/store.js';
 import { separate, MIN_FLOAT, sliceValues } from '../scene/objects.js';
@@ -904,9 +904,20 @@ function moveControls(c) {
 const TRANS_LABEL = { glide: 'glide', cut: 'cut', push: 'push' };
 const nearestHeight = (e) => HEIGHTS.reduce((a, b) => (Math.abs(b[2] - e) < Math.abs(a[2] - e) ? b : a))[0];
 
+// Auto camera: one button that writes a whole camera sequence from the song.
+function autoCamera(ctx, open) {
+  const p = state.project, st = p.cam.auto || 'flow', made = p.cues.length > 0 && p.cues.every((c) => c.auto);
+  return fold('autocam', 'Auto camera', open, made ? label(AUTO_STYLES, st) : '',
+    seg('Style', AUTO_STYLES, () => st, (v) => { p.cam.auto = v; }),
+    btns(button(made ? '🎲 Another take' : '✨ Make camera moves', () => ctx.autoCues(p.cam.auto || 'flow'), 'primary'),
+      made ? button('Clear', () => commit((q) => { q.cues = []; }), 'danger') : null),
+    hint(AUTO_HINT[st] + (p.song ? ' It follows the song’s energy: intro, builds, drops, breaks.' : ' No song yet, so it uses a typical song shape; add a song for moves that follow the music.') + ' Then tweak any cue, or press again for another take.'));
+}
+
 export function cameraPanel(ctx) {
   const p = state.project, cues = sortedCues(p), out = [];
   const c = selectedCue() || cues.filter((q) => q.t <= state.t + 1e-3).pop() || null;
+  out.push(autoCamera(ctx, !cues.length || cues.every((q) => q.auto)));
   if (!c) {
     out.push(section('Shot',
       el('div', { class: 'chips' }, ...SHOTS.map(([, l, v]) =>
@@ -1054,7 +1065,7 @@ export function songPanel(ctx) {
       hint('Each cue is a camera setup at a point in the song; the camera travels from cue to cue. Edit a cue’s camera in Motion.'),
     btns(
       button('◆ Add cue here', () => ctx.addCue(), 'primary'),
-      button('Auto cues', () => ctx.autoCues()),
+      button('✨ Auto camera', () => ctx.autoCues()),
       cues.length ? button('Clear all', () => { if (confirm('Remove all cues?')) commit((q) => { q.cues = []; }); }, 'danger') : null),
     more('cues',
       seg('Snap', [['bar', 'Bar'], ['beat', 'Beat'], ['off', 'Off']], () => p.cam.snap, (v) => { p.cam.snap = v; }),

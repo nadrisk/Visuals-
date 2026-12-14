@@ -342,68 +342,96 @@ export function snapTime(project, t) {
   return Math.max(0, s.offset + Math.round((t - s.offset) / len) * len);
 }
 
-// ---- auto cues: find where the song's energy changes (phrase boundaries every 4 bars) ----
-export function autoCues(project, curves, FR) {
-  const s = project.song; if (!s || !curves) return [];
-  const bar = (60 / s.bpm) * 4, nBars = Math.floor((s.duration - s.offset) / bar);
+// ---- Auto camera: a full camera sequence from the song ----
+// Splits the song into phrases, measures each phrase's energy (or uses a typical song shape when
+// there is no song), names it (intro, verse, build, drop, break, outro) and gives it a shot that
+// fits, picked at random from a pool so every take is different. Style sets how often the camera
+// changes and how hard it hits.
+export const AUTO_STYLES = [['calm', 'Calm'], ['flow', 'Flow'], ['wild', 'Wild']];
+export const AUTO_HINT = {
+  calm: 'Slow glides and long holds. A new shot every 16 bars or when the song changes.',
+  flow: 'A new shot every 8 bars, bigger moves on builds and drops.',
+  wild: 'A new shot every 4 bars: cuts, whips, tumbles and hits on the kick.',
+};
+function rngOf(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+// Shot pools per kind of section. Each is a partial cue; fx and rhythm are filled in below.
+const POOL = {
+  intro: [
+    { elev: 10, dist: 0.95, lens: 'normal', move: 'still' }, { elev: 72, dist: 0.8, lens: 'tele', move: 'pan' },
+    { elev: 4, dist: 1, lens: 'long', move: 'push' }, { elev: 20, dist: 0.8, lens: 'normal', move: 'orbit', bars: 16 },
+  ],
+  verse: [
+    { elev: 16, dist: 0.65, lens: 'normal', move: 'orbit', bars: 8 }, { elev: 35, dist: 0.6, lens: 'wide', move: 'pan' },
+    { elev: 8, dist: 0.5, lens: 'tele', move: 'tilt' }, { elev: -8, dist: 0.4, lens: 'wide', move: 'orbit', bars: 8, dir: -1 },
+    { elev: 89, dist: 0.7, lens: 'normal', move: 'orbit', bars: 16 }, { elev: 12, dist: 0.3, lens: 'normal', move: 'push' },
+  ],
+  build: [
+    { elev: 28, dist: 0.7, lens: 'wide', move: 'push' }, { elev: 14, dist: 0.5, lens: 'normal', move: 'vertigo', bars: 4 },
+    { elev: -12, dist: 0.45, lens: 'ultra', move: 'orbit', bars: 2 }, { elev: 60, dist: 0.8, lens: 'wide', move: 'fall' },
+  ],
+  drop: [
+    { elev: -6, dist: 0.12, lens: 'fisheye', tilt: 8, move: 'skate', bars: 4 }, { elev: 30, dist: 0.5, lens: 'ultra', move: 'tumble', speed: 1.2 },
+    { elev: 10, dist: 0.35, lens: 'wide', move: 'whip' }, { elev: -18, dist: 0.3, lens: 'ultra', tilt: 22, move: 'orbit', bars: 1 },
+    { elev: 20, dist: 0.25, lens: 'fisheye', move: 'endless', bars: 2 }, { elev: 45, dist: 0.4, lens: 'wide', roll: 25, move: 'orbit', bars: 2, dir: -1 },
+  ],
+  break: [
+    { elev: 5, dist: 1, lens: 'long', move: 'still' }, { elev: 89, dist: 0.65, lens: 'normal', move: 'still' },
+    { elev: 12, dist: 0, lens: 'normal', move: 'push' }, { elev: 30, dist: 0.6, lens: 'tele', roll: 180, move: 'still' },
+  ],
+  outro: [
+    { elev: 40, dist: 1, lens: 'normal', move: 'pan' }, { elev: 8, dist: 1, lens: 'long', move: 'still' }, { elev: 70, dist: 1, lens: 'wide', move: 'orbit', bars: 16 },
+  ],
+};
+const RHY = {
+  intro: { mode: 'hold', trigger: 'beat', level: 0.3 }, verse: { mode: 'pulse', trigger: 'kick', level: 0.7 }, build: { mode: 'build', trigger: 'beat', level: 0.9 },
+  drop: { mode: 'slam', trigger: 'kick', level: 1 }, break: { mode: 'hold', trigger: 'beat', level: 0.15 }, outro: { mode: 'sweep', trigger: 'bar', level: 0.4 },
+};
+const NAMES = { intro: 'Intro', verse: 'Verse', build: 'Build', drop: 'Drop', break: 'Break', outro: 'Outro' };
+
+export function autoCues(project, curves, FR, opt = {}) {
+  const style = opt.style || 'flow', R = rngOf(opt.seed ?? 1), pick = (a) => a[Math.floor(R() * a.length)];
+  const s = project.song, bpm = (s && s.bpm) || 120, off = (s && s.offset) || 0, len = (s && s.duration) || project.length || 30;
+  const bar = (60 / bpm) * 4, nBars = Math.max(1, Math.floor((len - off) / bar));
+  // energy per bar (0..1): measured from the song, or a typical song shape
   const E = [];
   for (let b = 0; b < nBars; b++) {
-    const a = Math.floor((s.offset + b * bar) * FR), e = Math.floor((s.offset + (b + 1) * bar) * FR);
-    let lv = 0, bs = 0, hi = 0, c = 0;
-    for (let i = a; i < e && i < curves.level.length; i++) { lv += curves.level[i]; bs += curves.bass[i]; hi += curves.high[i]; c++; }
-    E.push([lv / c || 0, bs / c || 0, hi / c || 0]);
+    if (curves) {
+      const a = Math.floor((off + b * bar) * FR), e = Math.floor((off + (b + 1) * bar) * FR); let v = 0, c = 0;
+      for (let i = a; i < e && i < curves.level.length; i++) { v += curves.level[i] + curves.bass[i] + 0.4 * curves.high[i]; c++; }
+      E.push(c ? v / c : 0);
+    } else {
+      const x = b / nBars; E.push(x < 0.12 ? 0.3 : x < 0.3 ? 0.55 : x < 0.38 ? 0.75 : x < 0.55 ? 1 : x < 0.65 ? 0.35 : x < 0.72 ? 0.75 : x < 0.9 ? 1 : 0.3);
+    }
   }
-  const mean = (b0, b1) => { const m = [0, 0, 0]; let c = 0; for (let b = Math.max(0, b0); b < Math.min(nBars, b1); b++) { for (let k = 0; k < 3; k++) m[k] += E[b][k]; c++; } return m.map((v) => v / Math.max(1, c)); };
-  const cand = [];
-  for (let b = 4; b < nBars - 2; b += 4) {
-    const before = mean(b - 4, b), after = mean(b, b + 4);
-    const nov = Math.abs(after[0] - before[0]) + Math.abs(after[1] - before[1]) + 0.6 * Math.abs(after[2] - before[2]);
-    cand.push({ b, nov, rise: after[0] + after[1] - before[0] - before[1], energy: after[0] + after[1] });
-  }
-  const novs = cand.map((c) => c.nov), avg = novs.reduce((x, y) => x + y, 0) / Math.max(1, novs.length);
-  const sd = Math.sqrt(novs.reduce((x, y) => x + (y - avg) ** 2, 0) / Math.max(1, novs.length));
-  const energies = E.map((e) => e[0] + e[1]).sort((x, y) => x - y), high = energies[Math.floor(energies.length * 0.7)] || 1;
-  const picked = [];
-  for (const c of [...cand].sort((x, y) => y.nov - x.nov)) {
-    if (c.nov < avg + 0.4 * sd) break;
-    if (picked.some((p) => Math.abs(p.b - c.b) < 8)) continue;
-    picked.push(c);
-  }
-  for (const c of picked) {
-    c.kind = c.rise > 0.08 && c.energy >= high * 0.9 ? 'drop' : c.rise > 0.04 ? 'build' : c.rise < -0.08 ? 'break' : 'part';
-  }
-  // the quiet bar or two right before a drop gets its own "Break" cue
-  const sum = (b) => (E[b] ? E[b][0] + E[b][1] : 1);
-  for (const c of picked.filter((x) => x.kind === 'drop')) {
-    let k = c.b; while (k > c.b - 2 && sum(k - 1) < 0.4 * c.energy) k--;
-    if (k < c.b && !picked.some((x) => x !== c && Math.abs(x.b - k) < 2)) picked.push({ b: k, kind: 'break', pre: true });
-  }
-  picked.sort((x, y) => x.b - y.b);
-  // long stretches without a change still get a new angle every 16 bars
-  const marks = [0, ...picked.map((c) => c.b), nBars];
-  for (let i = 0; i + 1 < marks.length; i++) {
-    for (let b = marks[i] + 16; marks[i + 1] - b >= 6; b += 16) picked.push({ b, kind: 'part' });
-  }
-  picked.sort((x, y) => x.b - y.b);
-  const fx = (v) => ({ ...defaultFx(), ...v });
-  const LOOKS = {
-    intro: { trans: 'glide', elev: 10, dist: 0.9, lens: 'normal', move: 'still', rhythm: { mode: 'hold', trigger: 'beat', level: 0.3 } },
-    build: { trans: 'glide', elev: 28, dist: 0.6, lens: 'wide', move: 'push', fx: fx({ on: 'beat', zoom: 0.25 }), rhythm: { mode: 'build', trigger: 'beat', level: 0.9 } },
-    drop: { trans: 'push', elev: -6, dist: 0.12, lens: 'fisheye', tilt: 8, move: 'skate', bars: 4, fx: fx({ on: 'kick', zoom: 0.6, shake: 0.35 }), rhythm: { mode: 'slam', trigger: 'kick', level: 1 } },
-    break: { trans: 'cut', elev: 5, dist: 1, lens: 'long', move: 'still', rhythm: { mode: 'hold', trigger: 'beat', level: 0.12 } },
-    tumble: { trans: 'cut', elev: 30, dist: 0.55, lens: 'ultra', move: 'tumble', speed: 1.2, rhythm: { mode: 'hold', trigger: 'beat', level: 0.12 } },
-    part: { trans: 'glide', elev: 16, dist: 0.65, lens: 'normal', move: 'orbit', speed: 0.6, bars: 16, fx: fx({ on: 'kick', roll: 0.4 }), rhythm: { mode: 'chase', trigger: 'kick', level: 0.8 } },
-    part2: { trans: 'cut', elev: 70, dist: 0.6, lens: 'tele', roll: 22, move: 'pan', fx: fx({ on: 'bar', cuts: 0.8 }), rhythm: { mode: 'chase', trigger: 'kick', level: 0.8 } },
-  };
-  const visible = project.objects.filter((o) => !o.hidden).sort((a, b) => b.size - a.size);
-  const out = [newCue(s.offset, { name: 'Intro', az: -35, ...LOOKS.intro })];
-  let az = -35, drops = 0, parts = 0;
-  for (const c of picked) {
-    const kind = c.kind === 'part' && parts++ % 2 ? 'part2' : c.pre ? 'tumble' : c.kind;
-    const look = { ...LOOKS[kind], rhythm: { ...LOOKS[kind].rhythm } };
-    az += c.kind === 'drop' ? 110 : c.kind === 'break' ? 160 : 55;
-    const focus = c.kind === 'drop' && visible.length > 1 && drops++ % 2 ? visible[(drops >> 1) % visible.length].id : 'scene';
-    out.push(newCue(s.offset + c.b * bar, { name: c.kind[0].toUpperCase() + c.kind.slice(1), az: ((((az + 180) % 360) + 360) % 360) - 180, focus, ...look }));
-  }
+  const sorted = [...E].sort((x, y) => x - y), q = (f) => sorted[Math.floor((sorted.length - 1) * f)];
+  const lo = q(0.3), hi = q(0.7), mean = (b0, b1) => { let v = 0, c = 0; for (let b = Math.max(0, b0); b < Math.min(nBars, b1); b++) { v += E[b]; c++; } return c ? v / c : 0; };
+  // phrase marks: a regular grid plus big energy changes (checked every 4 bars)
+  const want = style === 'calm' ? 16 : style === 'wild' ? 4 : 8, step = Math.max(2, Math.min(want, Math.floor(nBars / (style === 'calm' ? 3 : 5)))), marks = new Set([0]); // short clips still get a few shots
+  for (let b = step; b < nBars - 1; b += step) marks.add(b);
+  for (let b = 4; b < nBars - 2; b += 4) if (Math.abs(mean(b, b + 4) - mean(b - 4, b)) > (hi - lo) * 0.35 + 0.03) marks.add(b);
+  const list = [...marks].sort((x, y) => x - y).filter((b, i, a) => i === 0 || b - a[i - 1] >= 2);
+  const out = [], top = project.objects.filter((o) => !o.hidden).sort((a, b) => b.size - a.size);
+  let az = -35 + Math.round(R() * 60), prevShot = null;
+  list.forEach((b, i) => {
+    const end = list[i + 1] ?? nBars, e = mean(b, end), before = mean(b - 4, b), next = mean(end, end + 4);
+    let kind = e >= hi ? 'drop' : e <= lo ? 'break' : 'verse';
+    if (i === 0) kind = e < hi ? 'intro' : 'drop';
+    else if (kind !== 'drop' && next >= hi && next > e + 0.05) kind = 'build';
+    else if (end >= nBars && e < hi) kind = 'outro';
+    else if (kind === 'break' && before < lo * 1.05) kind = 'verse';
+    const base = pick(POOL[kind].filter((x) => x !== prevShot)); prevShot = base; // never the same shot twice in a row
+    let shot = { ...base };
+    const wild = style === 'wild', calm = style === 'calm';
+    if (calm && ['tumble', 'whip', 'skate', 'fall'].includes(shot.move)) shot = { ...shot, move: 'orbit', bars: 8, speed: 0.6 };
+    const hit = kind === 'drop' ? (calm ? 0.25 : wild ? 0.8 : 0.55) : kind === 'build' ? 0.2 : 0;
+    const fx = { ...defaultFx(), on: kind === 'build' ? 'beat' : 'kick', zoom: hit, shake: kind === 'drop' && !calm ? (wild ? 0.45 : 0.25) : 0,
+      roll: wild && kind !== 'break' ? 0.4 : 0, cuts: wild && kind === 'drop' && R() < 0.4 ? 0.6 : 0 };
+    const turnBy = kind === 'drop' ? 100 + R() * 60 : kind === 'break' ? 150 + R() * 40 : 40 + R() * 50;
+    az += (R() < 0.5 ? -1 : 1) * turnBy; az = ((((az + 180) % 360) + 360) % 360) - 180;
+    const focus = (kind === 'drop' || kind === 'verse') && top.length > 1 && R() < (wild ? 0.6 : 0.35) ? pick(top.slice(0, 4)).id : 'scene';
+    const trans = i === 0 ? 'glide' : kind === 'drop' ? (calm ? 'glide' : R() < 0.5 ? 'push' : 'cut') : kind === 'break' ? (calm ? 'glide' : 'cut') : wild && R() < 0.5 ? 'cut' : 'glide';
+    out.push(newCue(off + b * bar, { name: NAMES[kind], auto: true, az: Math.round(az), focus, trans, fx, speed: calm ? 0.6 : wild ? 1.3 : 1, ...shot, rhythm: { ...RHY[kind] } }));
+  });
   return out;
 }

@@ -102,13 +102,15 @@ const ctx = {
     commit((q) => { q.cues.push(c); });
     ctx.selectCue(c.id); setTime(t);
   },
-  autoCues() {
+  autoCues(style) {
     const p = state.project;
-    if (!p.song || !audio.curves) { toast('Add a song first: Auto cues listens to it.'); return; }
-    if (p.cues.length && !confirm('Replace your cues with automatic ones?')) return;
-    const cues = autoCues(p, audio.curves, FR);
-    commit((q) => { q.cues = cues; });
-    toast(`${cues.length} cues placed`); ctx.selectCue(cues[0] && cues[0].id);
+    style = style || p.cam.auto || 'flow';
+    // replacing earlier automatic cues needs no question; your own cues do
+    if (p.cues.some((c) => !c.auto) && !confirm('Replace your cues with an automatic camera? (Undo brings them back.)')) return;
+    const cues = autoCues(p, p.song && audio.curves ? audio.curves : null, FR, { style, seed: Math.floor(Math.random() * 1e9) });
+    commit((q) => { q.cues = cues; q.cam.auto = style; });
+    toast(`${cues.length} camera cues${p.song && audio.curves ? ' from the song' : ''}. Press Another take for a different one.`);
+    setTime(0); ctx.selectCue(cues[0] && cues[0].id);
   },
   stepCue(dir) {
     const cues = sortedCues(state.project); if (!cues.length) return;

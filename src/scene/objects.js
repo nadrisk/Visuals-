@@ -171,7 +171,19 @@ export class Objects {
       } finally { done(); }
       for (const node of [...res.meshes, ...(res.transformNodes || [])]) if (!node.parent) node.parent = pivot;
       for (const g of res.animationGroups || []) g.stop();
-      meshes = res.meshes.filter((m) => m.getTotalVertices() > 0);
+      // Models that repeat a part (petals, bolts) load those repeats as instances, which always draw
+      // with the original's material: slices, zones and surface changes would skip them and leave a
+      // ghost. Make each repeat a real mesh (the shape data is still shared).
+      const real = res.meshes.map((m) => {
+        if (m.getClassName() !== 'InstancedMesh') return m;
+        const c = m.sourceMesh.clone(m.name, m.parent, true);
+        c.position.copyFrom(m.position); c.scaling.copyFrom(m.scaling); c.rotation.copyFrom(m.rotation);
+        c.rotationQuaternion = m.rotationQuaternion ? m.rotationQuaternion.clone() : null;
+        c.material = m.sourceMesh.material; c.isVisible = true; c.setEnabled(true);
+        for (const ch of m.getChildren()) ch.parent = c;
+        m.dispose(); return c;
+      });
+      meshes = real.filter((m) => m.getTotalVertices() > 0);
       for (const m of meshes) m.material = toPBR(m.material, scene);
       if (activeDeform(o) || activeBloom(o)) for (const m of meshes) if (m.getClassName() === 'Mesh' && m.getTotalVertices() < 3000 && m.getIndices()) m.increaseVertices(3); // low-poly models get more points to bend
       n.original = new Map(meshes.map((m) => [m, m.material]));
