@@ -13,7 +13,7 @@ const D2R = Math.PI / 180, MIN_FLOAT = 0.08;
 
 export const newCluster = (v = {}) => ({
   id: 'cl' + Math.random().toString(36).slice(2, 8), name: 'Cluster', x: 0, z: 0, lift: 0.25, size: 1, turn: 0,
-  spacing: 0, seed: Math.floor(Math.random() * 1e6), spin: 0, burst: 0, on: 'kick', ...v,
+  spacing: 0, vary: 0, seed: Math.floor(Math.random() * 1e6), spin: 0, burst: 0, on: 'kick', ...v,
 });
 
 function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -26,6 +26,11 @@ const radiusOf = (o, objects, C) => {
   const f = objects ? objects.footprint(o) : null, r = f ? Math.max(f.r1, f.hy) : 0.5 * o.size;
   return r / Math.max(0.05, C.size);
 };
+
+// Size mix: each piece gets its own size (0.4x to 2.5x at full mix) from a fixed random value, so
+// big pieces swallow small ones and poke through them while they stay where they were packed.
+const hash = (id) => { let h = 2166136261; for (const c of id) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return ((h >>> 0) / 4294967295) * 2 - 1; };
+export const mixOf = (C, o, extra = 0) => Math.pow(2.5, Math.max(0, Math.min(1, (C.vary || 0) + extra)) * (o.cl && o.cl.v != null ? o.cl.v : hash(o.id)));
 
 // Pack the members: the biggest in the middle, each next one slides in from a random side until
 // it just touches (a little overlap, so they read as glued together). Deterministic per seed.
@@ -49,7 +54,7 @@ export function packCluster(p, objects, C) {
   }
   const cx = placed.reduce((s, P) => s + P.q[0], 0) / placed.length, cy = placed.reduce((s, P) => s + P.q[1], 0) / placed.length, cz = placed.reduce((s, P) => s + P.q[2], 0) / placed.length;
   for (const P of placed) {
-    P.o.cl = { x: P.q[0] - cx, y: P.q[1] - cy, z: P.q[2] - cz, rx: (R() * 2 - 1) * 35, rz: (R() * 2 - 1) * 35 };
+    P.o.cl = { x: P.q[0] - cx, y: P.q[1] - cy, z: P.q[2] - cz, rx: (R() * 2 - 1) * 35, rz: (R() * 2 - 1) * 35, v: Math.round((R() * 2 - 1) * 1000) / 1000 };
     P.o.turn = Math.round(R() * 360);
   }
   layoutCluster(p, objects, C);
@@ -58,17 +63,17 @@ export function packCluster(p, objects, C) {
 // Height of the cluster's center so its lowest piece clears the floor.
 function centerHeight(p, objects, C, k) {
   let low = 0;
-  for (const o of membersOf(p, C)) if (o.cl) low = Math.min(low, o.cl.y * k - radiusOf(o, objects, C) * C.size);
+  for (const o of membersOf(p, C)) if (o.cl) low = Math.min(low, o.cl.y * k - radiusOf(o, objects, C) * C.size * mixOf(C, o));
   return C.lift + MIN_FLOAT - low;
 }
 
 // Rest positions written into the members, so framing, the floor pad and bounds see them.
 export function layoutCluster(p, objects, C) {
-  const k = C.size * (1 + C.spacing), cy = centerHeight(p, objects, C, C.size * (1 + Math.max(0, C.spacing)));
+  const k = C.size * (1 + Math.max(-1, C.spacing)), cy = centerHeight(p, objects, C, C.size * (1 + Math.max(0, C.spacing)));
   const a = C.turn * D2R, ca = Math.cos(a), sa = Math.sin(a);
   for (const o of membersOf(p, C)) {
     if (!o.cl) continue;
-    const hy = objects ? objects.footprint(o).hy : 0.5 * o.size;
+    const hy = (objects ? objects.footprint(o).hy : 0.5 * o.size) * mixOf(C, o);
     o.place = 'float'; delete o.on;
     o.x = Math.round((C.x + (o.cl.x * ca + o.cl.z * sa) * k) * 1000) / 1000;
     o.z = Math.round((C.z + (-o.cl.x * sa + o.cl.z * ca) * k) * 1000) / 1000;
@@ -84,13 +89,13 @@ export function memberPose(project, objects, o, t, ctx, mods) {
   let sp = keyValue(project, C.id, 'spacing', t, C.spacing) + modV(mods, `cl.${C.id}.spacing`);
   if (C.burst > 0 && ctx) { const h = trig(ctx, C.on || 'kick', t, false); if (h.dt < 1e8) sp += C.burst * 1.2 * h.v * Math.exp(-h.dt / 0.18); }
   const size = C.size * Math.max(0.05, 1 + 0.5 * modV(mods, `cl.${C.id}.size`));
-  const k = size * (1 + Math.max(-0.6, sp));
+  const k = size * (1 + Math.max(-1, sp)); // -1: every piece's center meets in the middle
   const turn = C.turn + 180 * modV(mods, `cl.${C.id}.turn`) + (C.spin > 0 ? (360 * (t - ((ctx && ctx.offset) || 0))) / (C.spin * bar) : 0);
   const a = turn * D2R, ca = Math.cos(a), sa = Math.sin(a);
   const cy = centerHeight(project, objects, C, C.size * (1 + Math.max(0, C.spacing))) + 0.5 * Math.max(0, modV(mods, `cl.${C.id}.lift`));
   return {
     x: C.x + (o.cl.x * ca + o.cl.z * sa) * k, z: C.z + (-o.cl.x * sa + o.cl.z * ca) * k, y: cy + o.cl.y * k,
-    turn: turn - C.turn, rx: o.cl.rx || 0, rz: o.cl.rz || 0, scale: size / C.size,
+    turn: turn - C.turn, rx: o.cl.rx || 0, rz: o.cl.rz || 0, scale: (size / C.size) * mixOf(C, o, 0.5 * modV(mods, `cl.${C.id}.vary`)),
   };
 }
 

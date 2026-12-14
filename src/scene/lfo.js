@@ -59,7 +59,7 @@ export function lfoTargets(project, tab = 'all', objId = null) {
   if (want('obj')) for (const C of project.clusters || []) {
     if (objId && C.id !== objId) continue;
     const pre = objId ? '' : `${C.name} · `;
-    out.push([`cl.${C.id}.spacing`, `${pre}Spacing`], [`cl.${C.id}.turn`, `${pre}Turn (±180°)`], [`cl.${C.id}.size`, `${pre}Size`], [`cl.${C.id}.lift`, `${pre}Lift`]);
+    out.push([`cl.${C.id}.spacing`, `${pre}Spacing`], [`cl.${C.id}.turn`, `${pre}Turn (±180°)`], [`cl.${C.id}.size`, `${pre}Size`], [`cl.${C.id}.lift`, `${pre}Lift`], [`cl.${C.id}.vary`, `${pre}Size mix`]);
   }
   if (want('obj')) for (const o of project.objects) {
     if (objId && o.id !== objId) continue;
