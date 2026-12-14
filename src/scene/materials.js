@@ -35,7 +35,7 @@ export const DETAIL_HINT = {
   studs: 'Round nubs all over, like a toy or a sea creature.',
   scales: 'Overlapping snake scales. Try it with Oil slick or Iridescent.',
   stripes: 'Candy stripes in a second color.',
-  moire: 'Fine wavy lines that shimmer as it moves, like the feathers in Zawada collages.',
+  moire: 'Fine wavy lines that shimmer as it moves, like fine feathers.',
 };
 export const DETAIL_KIND = { spikes: '3d', studs: '3d', stripes: 'paint', moire: 'paint' };
 export const defaultDetail = () => ({ kind: 'none', scale: 4, strength: 0.6 });

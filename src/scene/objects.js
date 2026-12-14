@@ -11,7 +11,7 @@ import { assetGet } from '../core/store.js';
 import { arrayOffsets, keyState, keyValue, keyChoice, reaction, swapState, spinAngle } from './motion.js';
 import { setEvolve } from './evolve.js';
 import { modV, modUp, lfoMods } from './lfo.js';
-import { activeArray, activeMotion, activeSlice, activeDeform, activeEcho } from './effects.js';
+import { activeArray, activeMotion, activeSlice, activeDeform, activeEcho, activeBloom } from './effects.js';
 import { deformOf, deformValues, detailValues } from './deform.js';
 import { memberPose } from './cluster.js';
 import { flowColors, along, hueTurn } from './colormotion.js';
@@ -43,8 +43,8 @@ function detailColor(project, o, cm) {
 }
 // Sound bloom: petals swell with the bass, ripples with the mids, spikes with the highs.
 function bloomValues(o, t, ctx, mods) {
-  if (o.kind !== 'shape' || o.shape !== 'bloom') return null;
-  const B = o.bloom || {}, s = ctx && ctx.bands ? ctx.bands(t) : { bass: 0.5, mid: 0.3, high: 0.2 };
+  const B = activeBloom(o); if (!B) return null;
+  const s = ctx && ctx.bands ? ctx.bands(t) : { bass: 0.5, mid: 0.3, high: 0.2 };
   return { ...s, petals: Math.round(B.petals ?? 6), amount: Math.max(0, (B.amount ?? 0.7) + modV(mods, `obj.${o.id}.bloom`)), spin: ((t * ((ctx && ctx.bpm) || 120)) / 240) * (B.spin ?? 0.25) * Math.PI * 2 };
 }
 // Model importers are only downloaded the first time a model is used.
@@ -53,6 +53,7 @@ const loadLoaders = () => loaders || (loaders = Promise.all([
   import('@babylonjs/loaders/OBJ/index.js'), import('@babylonjs/loaders/glTF/index.js'), import('@babylonjs/loaders/STL/index.js'),
 ]));
 const MODEL_EXT = /\.(glb|gltf|obj|stl)$/i;
+let modelQueue = Promise.resolve();
 export const MIN_FLOAT = 0.08; // smallest gap between a floating object and the floor
 // Text letters and some models come without texture coordinates; detail maps need them.
 // Box projection: each vertex uses the plane its normal faces most.
@@ -120,7 +121,7 @@ export class Objects {
     for (const [id, n] of this.nodes) if (!ids.has(id)) { this.dispose(n); this.nodes.delete(id); this.onChange(); }
     const jobs = [];
     for (const o of project.objects) {
-      const sig = [o.kind, o.shape, o.asset, o.text, o.font, o.depth, o.spacing, o.kind === 'text' && !!activeDeform(o)].join('|');
+      const sig = [o.kind, o.shape, o.asset, o.text, o.font, o.depth, o.spacing, (o.kind === 'text' || o.kind === 'model') && !!(activeDeform(o) || activeBloom(o))].join('|');
       let n = this.nodes.get(o.id);
       if (!n || n.sig !== sig) {
         if (n) this.dispose(n);
@@ -151,25 +152,30 @@ export class Objects {
       const m = shapeMesh(o.shape, scene); m.parent = pivot; meshes = [m];
     } else if (o.kind === 'model') {
       const a = await assetGet(o.asset); if (!a) throw new Error('model file missing on this device');
-      FilesInputStore.FilesToLoad = {}; let main = null;
-      for (const f of a.files) {
-        const base = f.name.split(/[\\/]/).pop().toLowerCase();
-        FilesInputStore.FilesToLoad[base] = f.blob instanceof File ? f.blob : new File([f.blob], base);
-        if (!main && MODEL_EXT.test(base)) main = base;
-      }
-      if (!main) throw new Error('no .glb, .gltf, .obj or .stl file found');
-      await loadLoaders();
-      const res = await ImportMeshAsync(main, scene, { rootUrl: 'file:' });
+      // the loaders read files from one shared store, so models load one at a time
+      const prev = modelQueue; let done, res; modelQueue = new Promise((r) => { done = r; }); await prev;
+      try {
+        FilesInputStore.FilesToLoad = {}; let main = null;
+        for (const f of a.files) {
+          const base = f.name.split(/[\\/]/).pop().toLowerCase();
+          FilesInputStore.FilesToLoad[base] = f.blob instanceof File ? f.blob : new File([f.blob], base);
+          if (!main && MODEL_EXT.test(base)) main = base;
+        }
+        if (!main) throw new Error('no .glb, .gltf, .obj or .stl file found');
+        await loadLoaders();
+        res = await ImportMeshAsync(main, scene, { rootUrl: 'file:' });
+      } finally { done(); }
       for (const node of [...res.meshes, ...(res.transformNodes || [])]) if (!node.parent) node.parent = pivot;
       for (const g of res.animationGroups || []) g.stop();
       meshes = res.meshes.filter((m) => m.getTotalVertices() > 0);
       for (const m of meshes) m.material = toPBR(m.material, scene);
+      if (activeDeform(o) || activeBloom(o)) for (const m of meshes) if (m.getClassName() === 'Mesh' && m.getTotalVertices() < 3000 && m.getIndices()) m.increaseVertices(3); // low-poly models get more points to bend
       n.original = new Map(meshes.map((m) => [m, m.material]));
     } else if (o.kind === 'text') {
       const r = await buildText(o.id, o.text, { font: o.font, depth: o.depth, spacing: o.spacing }, scene);
       r.root.parent = pivot; meshes = r.letters.map((l) => l.mesh);
       if (!meshes.length) throw new Error('no letters to show');
-      if (activeDeform(o)) for (const m of meshes) m.increaseVertices(4); // more points to bend
+      if (activeDeform(o) || activeBloom(o)) for (const m of meshes) m.increaseVertices(4); // more points to bend
     } else if (o.kind === 'extrude') {
       const a = await assetGet(o.asset); if (!a) throw new Error('image file missing on this device');
       const f = a.files[0];

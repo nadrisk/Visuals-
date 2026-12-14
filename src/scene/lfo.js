@@ -68,7 +68,7 @@ export function lfoTargets(project, tab = 'all', objId = null) {
       [`obj.${id}.x`, `${pre}Sideways`], [`obj.${id}.z`, `${pre}Forward / back`], [`obj.${id}.hue`, `${pre}Color shift`]);
     if ((o.fx || []).some((f) => f.type === 'slice')) out.push([`obj.${id}.separate`, `${pre}Slice separate`], [`obj.${id}.focus`, `${pre}Slice focus (sweeps along)`], [`obj.${id}.shift`, `${pre}Slice shift`]);
     if ((o.fx || []).some((f) => f.type === 'deform')) out.push([`obj.${id}.deform`, `${pre}Deform amount`]);
-    if (o.shape === 'bloom') out.push([`obj.${id}.bloom`, `${pre}Bloom amount`]);
+    if (o.shape === 'bloom' || (o.fx || []).some((f) => f.type === 'bloom')) out.push([`obj.${id}.bloom`, `${pre}Bloom amount`]);
     if (o.detail && o.detail.kind && o.detail.kind !== 'none') out.push([`obj.${id}.detail`, `${pre}Detail amount`]);
   }
   if (want('look')) out.push(['look.hue', 'Hue shift (everything)'], ['look.bghue', 'Hue shift (background)'], ['grade.exposure', 'Exposure'], ['grade.saturation', 'Saturation'],

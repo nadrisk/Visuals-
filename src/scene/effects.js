@@ -3,7 +3,7 @@
 // and whether each is on. Turning one off keeps its settings.
 import { defaultArray, defaultMotion } from './motion.js';
 import { defaultSlice } from './slice.js';
-import { defaultDeform } from './deform.js';
+import { defaultDeform, defaultBloom } from './deform.js';
 
 export const defaultEcho = () => ({ style: 'ghost', count: 4, lag: 0.25, fade: 0.5, shrink: 0, tint: 0 });
 
@@ -13,6 +13,7 @@ export const EFFECTS = {
   deform: { label: 'Deform', icon: '∿', desc: 'Twist, bend, bulge, melt or wobble the shape.' },
   echo: { label: 'Echo trail', icon: '⋰', desc: 'Afterimages that trail behind it as it moves.' },
   motion: { label: 'Beat motion', icon: '♫', desc: 'Pulse, hop or burst on the beat, and a slow spin.' },
+  bloom: { label: 'Sound bloom', icon: '✿', desc: 'Swells with the bass, ripples with the mids, spikes with the highs.' },
 };
 
 export const fxOf = (o, type) => (o.fx || []).find((f) => f.type === type) || null;
@@ -23,6 +24,8 @@ export const activeMotion = (o) => (fxOn(o, 'motion') ? o.motion : null);
 export const activeSlice = (o) => (fxOn(o, 'slice') ? o.slice : null);
 export const activeDeform = (o) => (fxOn(o, 'deform') && o.deform ? o.deform : null);
 export const activeEcho = (o) => (fxOn(o, 'echo') && o.echo ? o.echo : null);
+// The Sound bloom shape always blooms; any other object blooms once the effect is added.
+export const activeBloom = (o) => (o.kind === 'shape' && o.shape === 'bloom' ? o.bloom : fxOn(o, 'bloom') && o.bloom ? o.bloom : null);
 
 export function addFx(o, type) {
   o.fx = o.fx || [];
@@ -31,6 +34,7 @@ export function addFx(o, type) {
   if (type === 'slice') o.slice = { ...defaultSlice(), ...o.slice };
   if (type === 'deform') o.deform = { ...defaultDeform(), ...o.deform };
   if (type === 'echo') o.echo = { ...defaultEcho(), ...o.echo };
+  if (type === 'bloom') o.bloom = { ...defaultBloom(), amount: 0.5, ...o.bloom };
   o.fx.push({ type, on: true });
 }
 export function removeFx(o, type) {
@@ -40,6 +44,7 @@ export function removeFx(o, type) {
   if (type === 'slice') o.slice = defaultSlice();
   if (type === 'deform') o.deform = defaultDeform();
   if (type === 'echo') o.echo = defaultEcho();
+  if (type === 'bloom' && !(o.kind === 'shape' && o.shape === 'bloom')) delete o.bloom;
 }
 // Projects saved before the effects stack: anything in use becomes an effect.
 export function fxFromLegacy(o) {

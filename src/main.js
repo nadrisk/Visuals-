@@ -9,7 +9,7 @@ import { newCue, sortedCues, snapTime, cameraState, autoCues, LENSES, ELEV_MIN, 
 import { World, ASPECTS } from './scene/world.js';
 import { tidyClusters, layoutCluster } from './scene/cluster.js';
 import { separate } from './scene/objects.js';
-import { PANELS, objectList, exportPanel, fmtTime, fmtDur } from './ui/panels.js';
+import { PANELS, objectList, exportPanel, fmtTime, fmtDur, picking, togglePick, endPick } from './ui/panels.js';
 import { mountTimeline } from './ui/timeline.js';
 import { el, button, setFold } from './ui/dom.js';
 import { icon, hydrateIcons } from './ui/icons.js';
@@ -41,6 +41,19 @@ const ctx = {
     await world.sync(state.project);
     quiet((p) => separate(p, world.objects, o.id)); // real size is known once built
     world.objects.setHighlight(o.id); state.tab = 'scene'; showTab(); reportErrors();
+  },
+  // Several new objects at once (a collection of models): in a row to the right of the scene.
+  async addMany(list) {
+    if (list.length === 1) return ctx.add(list[0]);
+    let right = -Infinity; for (const o of state.project.objects) if (!o.hidden) right = Math.max(right, o.x + world.objects.footprint(o).r);
+    const x0 = Number.isFinite(right) ? right + 1 : -(list.length - 1) * 0.6;
+    list.forEach((o, i) => { o.x = Math.round((x0 + i * 1.2) * 100) / 100; });
+    commit((p) => { p.objects.push(...list); });
+    state.sel = list[0].id;
+    await world.sync(state.project);
+    quiet((p) => { for (const o of list) separate(p, world.objects, o.id); });
+    world.objects.setHighlight(list[0].id); state.tab = 'scene'; showTab(); reportErrors();
+    toast(`Added ${list.length} models`);
   },
   duplicate() {
     const o = selected(); if (!o) return;
@@ -393,14 +406,15 @@ canvas.addEventListener('pointermove', (e) => {
 canvas.addEventListener('pointerup', () => {
   if (down && !down.moved) {
     const sc = world.stage.scene, pick = sc.pick(sc.pointerX, sc.pointerY, (m) => m.metadata && m.metadata.objId);
-    ctx.select(pick && pick.hit ? pick.pickedMesh.metadata.objId : null);
+    const id = pick && pick.hit ? pick.pickedMesh.metadata.objId : null;
+    if (picking()) { if (id) togglePick(ctx, id); } else ctx.select(id);
   } else if (down && down.cue) { settle(); refreshPanel(); }
   down = null;
 });
 
 // ---------- keyboard (Mac) ----------
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { if (present()) exitPresent(); else if (!overlay.hidden && !exporting) closeOverlay(); return; }
+  if (e.key === 'Escape') { if (present()) exitPresent(); else if (!overlay.hidden && !exporting) closeOverlay(); else if (picking()) endPick(ctx); return; }
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName) || !overlay.hidden) return;
   const mod = e.metaKey || e.ctrlKey;
   if (!mod && !e.altKey) {

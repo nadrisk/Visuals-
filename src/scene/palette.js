@@ -1,9 +1,8 @@
 // Color palettes: built-in sets in two groups, your own saved ones, or five colors pulled from any
 // image. Applying one colors the objects, background, floor and light emitters in one step.
 const P = (label, colors) => ({ label, colors });
-// Colors sampled from stills of Zawada's work (parades, posters, mushrooms, jungles), five each with
-// a dark one for the background. Named by what they look like, not by the work.
-const ZAWADA = {
+// Bold sets: loud, saturated colors, five each with a dark one for the background.
+const BOLD = {
   zParade: P('Parade Green', ['#e2d4ae', '#3a7d26', '#a33e2c', '#9a8030', '#14100f']),
   zRose: P('Rose Parade', ['#dca2b2', '#7a2a48', '#c85a30', '#a88f30', '#1a1210']),
   zPuppet: P('Puppet Night', ['#d49488', '#8a3a70', '#3a44b8', '#7a3418', '#0e1830']),
@@ -44,8 +43,8 @@ const CLASSIC = {
   sand: P('Sand', ['#fbf5ea', '#e7d3b5', '#c49a74', '#6e4f3a', '#231a14']),
   mono: P('Graphite', ['#f2f2f2', '#b5b5b8', '#6c6c72', '#2c2c31', '#0c0c0e']),
 };
-export const PALETTE_GROUPS = [['zawada', 'Zawada-inspired', ZAWADA], ['classic', 'Classic', CLASSIC]];
-export const PALETTES = { ...ZAWADA, ...CLASSIC };
+export const PALETTE_GROUPS = [['bold', 'Bold', BOLD], ['classic', 'Classic', CLASSIC]];
+export const PALETTES = { ...BOLD, ...CLASSIC };
 
 // Your own palettes live on this device (the project keeps the palette it uses either way).
 const MINE_KEY = 'nv-palettes';

@@ -1,4 +1,4 @@
-// Cluster: up to 10 objects glued into one collage, like a Zawada still life. Every piece stays a
+// Cluster: up to 16 objects glued into one collage. Every piece stays a
 // normal object (surfaces, detail, effects all work); the cluster only decides where each piece
 // sits: packed tightly around one center, tilted at random, pushed apart by Spacing.
 // Each member keeps o.cluster (the cluster id) and o.cl = { x, y, z, rx, rz }: its offset from the
@@ -7,7 +7,7 @@ import { trig } from './rhythm.js';
 import { keyValue } from './motion.js';
 import { modV } from './lfo.js';
 
-export const MAX_MEMBERS = 10;
+export const MAX_MEMBERS = 16;
 export const CL_SPINS = [[0, 'Off'], [2, '2 bars'], [4, '4'], [8, '8'], [16, '16']];
 const D2R = Math.PI / 180, MIN_FLOAT = 0.08;
 

@@ -27,7 +27,7 @@ import { newCluster, packCluster, layoutCluster, membersOf, clusterOf, tidyClust
 import { SHAPES, RATES, MAX_LFOS, newLfo, wave, lfoTargets, lfoTab, TAB_DEFAULT } from '../scene/lfo.js';
 
 const KIND_ICON = { shape: '◆', model: '▲', text: 'T', extrude: '▣' };
-const FX_TAG = { copies: 'Copies', slice: 'Slice', deform: 'Deform', echo: 'Echo', motion: 'Beat' };
+const FX_TAG = { copies: 'Copies', slice: 'Slice', deform: 'Deform', echo: 'Echo', motion: 'Beat', bloom: 'Bloom' };
 const SHAPE_TILES = [['sphere', '●'], ['box', '■'], ['torus', '◎'], ['knot', '∞'], ['cylinder', '▮'], ['cone', '▲'], ['capsule', '⬮'], ['gem', '◆'], ['bloom', '✿']];
 export const fmtTime = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 export const fmtDur = (s) => (s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
@@ -41,16 +41,47 @@ const lit = (sec, on) => { if (on && sec) sec.classList.add('live'); return sec;
 // The object list: on phone at the top of the Scene tab, on Mac in the column on the left.
 export function objectList(ctx) {
   const p = state.project, objs = ctx.world.objects, out = [];
-  out.push(el('div', { class: 'bar' },
+  if (pick) {
+    for (const id of [...pick]) if (!p.objects.some((o) => o.id === id) && !(p.clusters || []).some((c) => c.id === id)) pick.delete(id);
+    const objsIn = pickedObjects(p), allHidden = objsIn.length && objsIn.every((o) => o.hidden), done = () => { pick = null; ctx.refresh(); };
+    out.push(el('div', { class: 'bar pickbar' },
+      el('b', {}, pick.size ? `${pick.size} picked` : 'Pick objects'),
+      el('span', { class: 'grow' }),
+      el('button', { class: 'btn primary', disabled: objsIn.length < 2, onclick: () => { const ids = [...pick]; pick = null; makeCluster(ctx, [], ids); } }, icon('cluster', 15), ' Make cluster'),
+      tipBtn(icon(allHidden ? 'eye' : 'eyeoff', 16), allHidden ? 'Show' : 'Hide', () => { if (objsIn.length) commit(() => { for (const o of objsIn) o.hidden = !allHidden; }); }, 'icon'),
+      tipBtn(icon('trash', 16), 'Delete', () => {
+        if (!objsIn.length) return;
+        const gone = new Set(objsIn.map((o) => o.id));
+        commit((q) => {
+          q.objects = q.objects.filter((x) => !gone.has(x.id));
+          for (const x of q.objects) if (x.place === 'on' && gone.has(x.on)) x.place = 'ground';
+          for (const c of q.cues) if (c.objs) for (const id of [...gone, ...pick]) delete c.objs[id];
+          tidyClusters(q); for (const c of q.clusters) layoutCluster(q, objs, c); separate(q, objs);
+        });
+        pick = null; ctx.select(null);
+      }, 'icon danger'),
+      button('Done', done)));
+    if (!pick.size) out.push(hint('Tap objects to pick them. Pick 2 or more to glue them into a cluster.'));
+  } else out.push(el('div', { class: 'bar' },
     button(['＋ Add'], () => addSheet(ctx), 'primary big'),
     el('span', { class: 'grow' }),
-    el('label', { class: 'mini', title: 'Let objects pass through each other' }, 'Allow overlap', el('input', { type: 'checkbox', checked: p.allowOverlap, onchange: (e) => commit((q) => { q.allowOverlap = e.target.checked; separate(q, objs); }) }))));
+    p.objects.length > 1 ? tipBtn([icon('check', 15), ' Select'], 'Pick several objects (or ⇧-click)', () => startPick(ctx)) : null));
+  // a row click: select it, or pick it in pick mode (⇧ / ⌘ click starts picking)
+  const tap = (id, e) => {
+    if (!pick && (e.shiftKey || e.metaKey || e.ctrlKey)) pick = new Set(state.sel && state.sel !== id ? [state.sel] : []);
+    if (!pick) return ctx.select(id);
+    if (pick.has(id)) pick.delete(id); else pick.add(id);
+    ctx.refresh();
+  };
+  const tick = (id) => (pick ? el('i', { class: 'pk' + (pick.has(id) ? ' on' : '') }, pick.has(id) ? icon('check', 13) : null) : null);
   const eye = (hidden, flip) => el('button', { class: 'eye', title: hidden ? 'Show' : 'Hide', onclick: (e) => { e.stopPropagation(); commit(flip); } }, icon(hidden ? 'eyeoff' : 'eye', 15));
   const layer = (x, sub) => {
     const col = x.material && x.material.preset !== 'original' ? x.material.color : '#9a9aa6';
     const glyph = x.kind === 'shape' ? (SHAPE_TILES.find(([k]) => k === x.shape) || [, '◆'])[1] : KIND_ICON[x.kind] || '◆';
     const fx = (x.fx || []).filter((f) => f.on).map((f) => FX_TAG[f.type]).filter(Boolean);
-    return el('div', { class: 'layer' + (sub ? ' sub' : '') + (x.id === state.sel ? ' on' : '') + (x.hidden ? ' off' : ''), onclick: () => ctx.select(x.id), title: x.name },
+    const pickable = pick && !sub;
+    return el('div', { class: 'layer' + (sub ? ' sub' : '') + (x.id === state.sel && !pick ? ' on' : '') + (x.hidden ? ' off' : '') + (pick && sub ? ' nopick' : ''), onclick: (e) => (pick && sub ? null : tap(x.id, e)), title: x.name },
+      pickable ? tick(x.id) : null,
       el('b', { class: 'ob', style: { background: `linear-gradient(135deg, ${col}, color-mix(in srgb, ${col} 55%, #000))` } }, el('small', { style: { color: '#fffd', fontSize: '11px', textShadow: '0 1px 2px #0008' } }, glyph)),
       el('span', {}, x.name),
       fx.length ? el('span', { class: 'tags' }, ...fx.slice(0, 2).map((t) => el('em', {}, t)), fx.length > 2 ? el('em', {}, '+' + (fx.length - 2)) : null) : null,
@@ -62,7 +93,8 @@ export function objectList(ctx) {
     const C = x.cluster && (p.clusters || []).find((q) => q.id === x.cluster);
     if (!C) { rows.push(layer(x)); continue; }
     const ms = membersOf(p, C), open = foldOpen('clrow-' + C.id, true), allHidden = ms.every((m) => m.hidden);
-    rows.push(el('div', { class: 'layer' + (C.id === state.sel ? ' on' : '') + (open ? ' open' : '') + (allHidden ? ' off' : ''), onclick: () => ctx.select(C.id) },
+    rows.push(el('div', { class: 'layer' + (C.id === state.sel && !pick ? ' on' : '') + (open ? ' open' : '') + (allHidden ? ' off' : ''), onclick: (e) => tap(C.id, e) },
+      tick(C.id),
       el('button', { class: 'fold-btn', title: open ? 'Fold' : 'Unfold', onclick: (e) => { e.stopPropagation(); setFold('clrow-' + C.id, !open); ctx.refresh(); } }, icon('chev', 14)),
       el('b', { class: 'ob', style: { background: 'var(--candy)', color: '#fff' } }, icon('cluster', 13)),
       el('span', {}, C.name), el('small', {}, `${ms.length} pieces`),
@@ -70,6 +102,7 @@ export function objectList(ctx) {
     for (const m of ms) { listed.add(m.id); if (open) rows.push(layer(m, true)); }
   }
   out.push(el('div', { class: 'layers' }, ...rows, p.objects.length ? null : hint('Empty scene. Press ＋ Add to start.')));
+  if (p.objects.length > 1 && !pick) out.push(el('label', { class: 'mini overlap', title: 'Let objects pass through each other' }, 'Allow overlap', el('input', { type: 'checkbox', checked: p.allowOverlap, onchange: (e) => commit((q) => { q.allowOverlap = e.target.checked; separate(q, objs); }) })));
   return out;
 }
 
@@ -97,7 +130,7 @@ export function objectsPanel(ctx) {
   const myC = clusterOf(p, o);
   if (myC) out.push(section(null, el('div', { class: 'keyed' }, `✳ Part of ${myC.name}`,
     button('Edit cluster', () => ctx.select(myC.id)),
-    button('Take out', () => commit((q) => { const C = clusterOf(q, o); layoutCluster(q, objs, C); delete o.cluster; if (o.cl) { o.tilt = [o.cl.rx, o.cl.rz]; delete o.cl; } o.x += 0.4; tidyClusters(q); separate(q, objs, o.id); })))));
+    button('Take out', () => takeOut(ctx, o)))));
   else out.push(fold('place', 'Placement', true, null,
     seg(null, [['ground', 'Ground'], ['float', 'Float'], ...(bases.length ? [['on', 'On top']] : [])], () => o.place, (v) => {
       if (v === 'on' && !bases.some((x) => x.id === o.on)) o.on = bases[0].id;
@@ -120,14 +153,7 @@ export function objectsPanel(ctx) {
   if (o.kind === 'extrude') out.push(fold('extrude', 'Extrusion', true, null,
     seg('Depth', [[0.05, 'Thin'], [0.2, 'Medium'], [0.5, 'Deep']], () => o.depth, (v) => { o.depth = v; })));
 
-  if (o.kind === 'shape' && o.shape === 'bloom') {
-    const B = o.bloom;
-    out.push(fold('bloom', 'Bloom', true, `${B.petals} petals`,
-      slider('Amount', () => B.amount, (v) => { B.amount = v; }, { min: 0, max: 1.5, step: 0.01 }),
-      slider('Petals', () => B.petals, (v) => { B.petals = Math.round(v); }, { min: 2, max: 12, step: 1 }),
-      slider('Spin', () => B.spin, (v) => { B.spin = v; }, { min: -1, max: 1, step: 0.01, unit: ' turn/bar' }),
-      hint(audio.curves ? 'Petals swell with the bass, spikes grow with the highs.' : 'Moves with the beat now; add a song (♪) and it follows the music.')));
-  }
+  if (o.kind === 'shape' && o.shape === 'bloom') out.push(fold('bloom', 'Bloom', true, `${o.bloom.petals} petals`, ...bloomCtls(o)));
   // surface lives with the object it belongs to
   const M = o.material, D = M.detail, orig = M.preset === 'original';
   const opts = Object.entries(SURFACES).filter(([, s]) => !s.models || o.kind === 'model' || o.kind === 'extrude');
@@ -216,6 +242,13 @@ function keyCtl(ctx, o, key, def, build) {
 }
 
 // ---- effects stack ----
+function bloomCtls(o) {
+  const B = o.bloom;
+  return [slider('Amount', () => B.amount, (v) => { B.amount = v; }, { min: 0, max: 1.5, step: 0.01 }),
+    slider('Petals', () => B.petals, (v) => { B.petals = Math.round(v); }, { min: 2, max: 12, step: 1 }),
+    slider('Spin', () => B.spin, (v) => { B.spin = v; }, { min: -1, max: 1, step: 0.01, unit: ' turn/bar' }),
+    hint(audio.curves ? 'Petals swell with the bass, spikes grow with the highs.' : 'Moves with the beat now; add a song (♪) and it follows the music.')];
+}
 function effectCard(ctx, o, f, sep) {
   const on = (v) => { f.on = v; sep(); }, rm = () => { removeFx(o, f.type); sep(); };
   if (f.type === 'slice') return sliceCard(ctx, o, f, on, rm);
@@ -264,6 +297,7 @@ function effectCard(ctx, o, f, sep) {
       slider('Spin', () => M.spin, (v) => { M.spin = v; }, { min: -180, max: 180, step: 1, unit: '°/bar' }),
       act && fxOn(o, 'copies') ? more('motion', slider('Ripple', () => M.ripple, (v) => { M.ripple = v; }, { min: 0, max: 0.25, step: 0.005, unit: ' s' })) : null);
   }
+  if (f.type === 'bloom') return fxCard('fx:bloom', 'Sound bloom', `${o.bloom.petals} petals · ${Math.round(o.bloom.amount * 100)}%`, f.on, on, rm, ...bloomCtls(o));
   return null;
 }
 
@@ -313,7 +347,7 @@ function sliceCard(ctx, o, f, on, rm) {
 }
 
 function effectSheet(ctx, o, sep) {
-  const free = Object.entries(EFFECTS).filter(([k]) => !(o.fx || []).some((f) => f.type === k));
+  const free = Object.entries(EFFECTS).filter(([k]) => !(o.fx || []).some((f) => f.type === k) && !(k === 'bloom' && o.shape === 'bloom'));
   ctx.openOverlay(el('div', { class: 'sheet' },
     el('h3', {}, 'Add effect'),
     free.length ? el('div', { class: 'fxlist' }, ...free.map(([k, e]) =>
@@ -330,25 +364,66 @@ function effectSheet(ctx, o, sep) {
 const CL_SHAPES = ['sphere', 'box', 'torus', 'knot', 'cylinder', 'cone', 'capsule', 'gem'];
 const CL_SURFACES = ['chrome', 'lacquer', 'jelly', 'iridescent', 'glass', 'rubber', 'pearl', 'oilslick', 'flesh', 'neon', 'matte'];
 const CL_DETAILS = ['stripes', 'spikes', 'moire', 'scales', 'studs'];
-const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const any = (a) => a[Math.floor(Math.random() * a.length)];
 function randomPiece(p) {
   const pal = p.look.palette && p.look.palette.length >= 2 ? p.look.palette : ['#ff2d6a', '#ffd23a', '#2d5bff', '#c6ff1a', '#ff7ad0', '#1affc8'];
-  const surf = pick(CL_SURFACES.filter((k) => SURFACES[k])), o = newObject('shape', { shape: pick(CL_SHAPES), size: Math.round((0.45 + Math.random() * 0.55) * 100) / 100,
-    material: { preset: surf, color: pick(pal), gloss: 0.6 + Math.random() * 0.35 } });
-  o.material.detail = { kind: Math.random() < 0.35 ? pick(CL_DETAILS) : 'none', scale: 3 + Math.round(Math.random() * 5), strength: 0.6 };
+  const surf = any(CL_SURFACES.filter((k) => SURFACES[k])), o = newObject('shape', { shape: any(CL_SHAPES), size: Math.round((0.45 + Math.random() * 0.55) * 100) / 100,
+    material: { preset: surf, color: any(pal), gloss: 0.6 + Math.random() * 0.35 } });
+  o.material.detail = { kind: Math.random() < 0.35 ? any(CL_DETAILS) : 'none', scale: 3 + Math.round(Math.random() * 5), strength: 0.6 };
   return o;
 }
 function rerollPiece(p, o) { const r = randomPiece(p); o.material = r.material; }
-async function addCluster(ctx, n) {
+const numbered = (list, from = 1) => list.map((o, i) => Object.assign(o, { name: `${o.name} ${from + i}` }));
+const randomPieces = (p, n, from = 1) => numbered(Array.from({ length: n }, () => randomPiece(p)), from);
+
+// Glue objects into a new cluster: new pieces (random shapes, uploaded models) and/or objects
+// already in the scene (ids of objects or of whole clusters, which merge in).
+async function makeCluster(ctx, fresh, ids = []) {
   const p = state.project, objs = ctx.world.objects;
-  let right = 0; for (const o of p.objects) if (!o.hidden) right = Math.max(right, o.x + objs.footprint(o).r);
-  const C = newCluster({ name: `Cluster ${(p.clusters || []).length + 1}`, x: p.objects.length ? Math.round((right + 1.4) * 100) / 100 : 0 });
-  const pieces = Array.from({ length: n }, () => Object.assign(randomPiece(p), { cluster: C.id }));
-  pieces.forEach((o, i) => { o.name = `${o.name} ${i + 1}`; });
-  commit((q) => { q.clusters = q.clusters || []; q.clusters.push(C); q.objects.push(...pieces); packCluster(q, objs, C); });
+  const picked = p.objects.filter((o) => ids.includes(o.id) || (o.cluster && ids.includes(o.cluster)));
+  const take = [...picked, ...fresh].slice(0, MAX_MEMBERS), added = take.filter((o) => fresh.includes(o));
+  if (take.length < 1) return;
+  let x = 0, z = 0;
+  if (picked.length) { x = picked.reduce((a, o) => a + o.x, 0) / picked.length; z = picked.reduce((a, o) => a + o.z, 0) / picked.length; } else if (p.objects.length) {
+    let right = -Infinity; for (const o of p.objects) if (!o.hidden) right = Math.max(right, o.x + objs.footprint(o).r);
+    if (Number.isFinite(right)) x = right + 1.4;
+  }
+  const C = newCluster({ name: `Cluster ${(p.clusters || []).length + 1}`, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 });
+  commit((q) => {
+    q.clusters = q.clusters || []; q.clusters.push(C); q.objects.push(...added);
+    for (const o of take) { o.cluster = C.id; delete o.cl; }
+    for (const o of q.objects) if (o.place === 'on' && take.some((t) => t.id === o.on) && !take.includes(o)) o.place = 'ground';
+    tidyClusters(q); for (const c of q.clusters) if (c.id !== C.id) layoutCluster(q, objs, c);
+    packCluster(q, objs, C); separate(q, objs);
+  });
   await ctx.world.sync(state.project);
-  quiet((q) => { const c = q.clusters.find((x) => x.id === C.id); if (c) packCluster(q, objs, c); }); // real sizes are known now
+  quiet((q) => { const c = q.clusters.find((y) => y.id === C.id); if (c) packCluster(q, objs, c); separate(q, objs); }); // real sizes are known now
   ctx.select(C.id);
+  if (picked.length + fresh.length > MAX_MEMBERS) ctx.toast(`A cluster holds up to ${MAX_MEMBERS} pieces: used the first ${MAX_MEMBERS}.`);
+}
+// Add pieces to a cluster that is already there.
+async function addToCluster(ctx, C, fresh, ids = []) {
+  const p = state.project, objs = ctx.world.objects, room = MAX_MEMBERS - membersOf(p, C).length;
+  const picked = p.objects.filter((o) => ids.includes(o.id) && o.cluster !== C.id), take = [...picked, ...fresh].slice(0, Math.max(0, room));
+  if (!take.length) { ctx.toast(`A cluster holds up to ${MAX_MEMBERS} pieces.`); return; }
+  commit((q) => { q.objects.push(...take.filter((o) => fresh.includes(o))); for (const o of take) { o.cluster = C.id; delete o.cl; } tidyClusters(q); packCluster(q, objs, C); separate(q, objs); });
+  await ctx.world.sync(state.project);
+  quiet((q) => packCluster(q, objs, C)); ctx.refresh();
+  if (picked.length + fresh.length > take.length) ctx.toast(`A cluster holds up to ${MAX_MEMBERS} pieces.`);
+}
+const takeOut = (ctx, m) => commit((q) => { const C = clusterOf(q, m), objs = ctx.world.objects; layoutCluster(q, objs, C); delete m.cluster; if (m.cl) { m.tilt = [m.cl.rx, m.cl.rz]; delete m.cl; } m.x += 0.4; tidyClusters(q); const c2 = (q.clusters || []).find((c) => c.id === C.id); if (c2) packCluster(q, objs, c2); separate(q, objs, m.id); });
+
+// Points the pieces draw with; a lot slows a phone down.
+const vertsOf = (ctx, list) => list.reduce((a, o) => { const n = ctx.world.objects.nodes.get(o.id); return a + (n ? n.meshes.reduce((b, m) => b + m.getTotalVertices(), 0) : 0); }, 0);
+const HEAVY = 400000;
+
+function pieceTile(ctx, m) {
+  const col = m.material && m.material.preset !== 'original' ? m.material.color : '#9a9aa6';
+  const glyph = m.kind === 'shape' ? (SHAPE_TILES.find(([k]) => k === m.shape) || [, '◆'])[1] : KIND_ICON[m.kind] || '◆';
+  return el('div', { class: 'piece', title: m.name, onclick: () => ctx.select(m.id) },
+    el('b', { style: { background: `linear-gradient(135deg, ${col}, color-mix(in srgb, ${col} 55%, #000))` } }, glyph),
+    el('span', {}, m.name),
+    el('button', { class: 'px', title: 'Take out of the cluster', onclick: (e) => { e.stopPropagation(); takeOut(ctx, m); } }, icon('x', 12)));
 }
 
 function clusterPanel(ctx, C) {
@@ -360,36 +435,92 @@ function clusterPanel(ctx, C) {
     button('Ungroup', () => { commit((q) => { ungroup(q, objs, C); }); ctx.select(null); }),
     tipBtn(icon('trash', 16), 'Delete the cluster', () => { if (!confirm(`Delete ${C.name} and its ${list.length} pieces?`)) return; commit((q) => { q.objects = q.objects.filter((x) => x.cluster !== C.id); for (const c of q.cues) if (c.objs) { delete c.objs[C.id]; for (const m of list) delete c.objs[m.id]; } tidyClusters(q); }); ctx.select(null); }, 'icon danger')));
   const SPK = { base: (c) => c.spacing, setBase: (c, v) => { c.spacing = v; re(); }, toKey: (c, v) => v, fromKey: (c, k) => k, neutral: (c) => c.spacing };
+  const shapes = list.filter((m) => m.kind === 'shape'), mine = list.length - shapes.length;
   out.push(fold('cluster', 'Cluster', true, `${list.length} pieces`,
     floorPad(ctx),
-    row('Pieces', el('div', { class: 'stepper' },
-      button('−', () => commit((q) => { if (list.length <= 2) return; const last = list[list.length - 1]; q.objects = q.objects.filter((x) => x.id !== last.id); packCluster(q, objs, C); })),
-      el('b', {}, String(list.length)),
-      button('＋', async () => {
-        if (list.length >= MAX_MEMBERS) return;
-        const o = Object.assign(randomPiece(p), { cluster: C.id }); o.name = `${o.name} ${list.length + 1}`;
-        commit((q) => { q.objects.push(o); packCluster(q, objs, C); });
-        await ctx.world.sync(state.project); quiet((q) => packCluster(q, objs, C)); ctx.refresh();
-      }))),
     keyCtl(ctx, C, 'spacing', SPK, (get, set) => slider('Spacing', get, set, { min: -0.5, max: 2, step: 0.01 })),
     slider('Size', () => C.size, (v) => { const k = v / C.size; for (const m of list) m.size = Math.round(m.size * k * 1000) / 1000; C.size = v; re(); }, { min: 0.3, max: 3, step: 0.01 }),
     dial('Turn', () => C.turn, (v) => { C.turn = v; re(); }, { snap: () => !ctx.ui.freeTurn }),
     btns(button('🎲 Shuffle', () => commit((q) => { C.seed = Math.floor(Math.random() * 1e6); packCluster(q, objs, C); })),
-      button('🎨 Mix surfaces', () => commit((q) => { for (const m of membersOf(q, C)) rerollPiece(q, m); }))),
-    hint('Spacing below 0 pushes the pieces into each other; above 0 they float apart. Tap a piece in the list to change its surface or add effects.'),
+      shapes.length || C.mixAll ? button('🎨 Mix surfaces', () => commit((q) => { for (const m of membersOf(q, C)) if (m.kind === 'shape' || C.mixAll) rerollPiece(q, m); })) : null),
+    hint('Spacing below 0 pushes the pieces into each other; above 0 they float apart.'),
     more('cluster',
       slider('Height', () => C.lift, (v) => { C.lift = v; re(); }, { min: 0, max: 3, step: 0.01 }),
       seg('Spin', CL_SPINS, () => C.spin || 0, (v) => { C.spin = v; }),
       slider('Burst', () => C.burst || 0, (v) => { C.burst = v; }, { min: 0, max: 1, step: 0.01 }),
       (C.burst || 0) > 0 ? seg('On', TRIGGERS, () => C.on || 'kick', (v) => { C.on = v; }) : null,
-      hint('Spin: one full turn per N bars. Burst: the pieces jump apart on each hit.'))));
-  const free = p.objects.filter((x) => !x.cluster);
-  if (free.length && list.length < MAX_MEMBERS) out.push(fold('cljoin', 'Add your objects', false, null,
-    el('div', { class: 'chips' }, ...free.map((x) => el('button', { class: 'chip2', onclick: () => commit((q) => { x.cluster = C.id; packCluster(q, objs, C); }) }, '＋ ' + x.name))),
-    hint('Glues one of your own objects into this cluster.')));
+      mine ? toggle('Mix my objects too', () => !!C.mixAll, (v) => { C.mixAll = v; }) : null,
+      hint('Spin: one full turn per N bars. Burst: the pieces jump apart on each hit.' + (mine ? ' Mix surfaces leaves your own objects as they are unless “Mix my objects too” is on.' : '')))));
+  const room = list.length < MAX_MEMBERS, free = p.objects.filter((x) => !x.cluster), heavy = vertsOf(ctx, list) > HEAVY;
+  out.push(fold('clpieces', 'Pieces', true, `${list.length} / ${MAX_MEMBERS}`,
+    el('div', { class: 'pieces' }, ...list.map((m) => pieceTile(ctx, m))),
+    room ? btns(
+      button('＋ Random shape', () => addToCluster(ctx, C, randomPieces(p, 1, list.length + 1))),
+      fileButton('＋ Upload models', MODEL_ACCEPT, true, async (files) => { const l = await modelsFrom(ctx, files); if (l.length) addToCluster(ctx, C, l); })) : hint(`Full: a cluster holds up to ${MAX_MEMBERS} pieces.`),
+    room && free.length ? el('div', { class: 'chips' }, ...free.map((x) => el('button', { class: 'chip2', onclick: () => addToCluster(ctx, C, [], [x.id]) }, '＋ ' + x.name))) : null,
+    heavy ? hint('⚠ These pieces are heavy (a lot of detail). It may run slowly on a phone; fewer or simpler models help.') : null,
+    hint('Tap a piece to change its surface or add effects. × takes it out.' + (room && free.length ? ' The chips glue in objects from your scene.' : ''))));
   out.push(lfoSection('obj', C.id));
   return out;
 }
+
+// ---- Models: one file, several files or a .zip; each model becomes its own object ----
+const MODEL_RE = /\.(glb|gltf|obj|stl)$/i, MODEL_ACCEPT = '.obj,.mtl,.glb,.gltf,.stl,.bin,.png,.jpg,.jpeg,.webp,.zip';
+const baseName = (n) => n.split(/[\\/]/).pop();
+const stem = (n) => baseName(n).replace(/\.[^.]+$/, '').toLowerCase();
+async function expandFiles(files) {
+  const out = [];
+  for (const f of files) {
+    if (!/\.zip$/i.test(f.name)) { out.push({ name: f.name, blob: f }); continue; }
+    const { unzipSync } = await import('fflate');
+    const un = unzipSync(new Uint8Array(await f.arrayBuffer()));
+    for (const [n, d] of Object.entries(un)) if (d.length && !n.startsWith('__MACOSX') && !baseName(n).startsWith('.')) out.push({ name: baseName(n), blob: new Blob([d]) });
+  }
+  return out;
+}
+// The helper files one model needs: an .obj's .mtl and its textures, a .gltf's .bin and images.
+async function helpersOf(main, others) {
+  const find = (n) => others.find((f) => f.name.toLowerCase() === baseName(n.trim()).toLowerCase());
+  const need = new Set(others.filter((f) => stem(f.name) === stem(main.name)));
+  try {
+    if (/\.gltf$/i.test(main.name)) {
+      const j = JSON.parse(await main.blob.text());
+      for (const x of [...(j.buffers || []), ...(j.images || [])]) if (x.uri && !x.uri.startsWith('data:')) need.add(find(decodeURIComponent(x.uri)));
+    } else if (/\.obj$/i.test(main.name)) {
+      for (const [, lib] of (await main.blob.text()).matchAll(/^mtllib\s+(.+)$/gm)) {
+        const m = find(lib); if (!m) continue; need.add(m);
+        for (const [, line] of (await m.blob.text()).matchAll(/^\s*(?:map_\w+|bump|disp|norm|refl)\s+(.+)$/gim)) need.add(find(line.split(/\s+/).pop()));
+      }
+      for (const f of [...need]) if (f && /\.mtl$/i.test(f.name)) for (const [, line] of (await f.blob.text()).matchAll(/^\s*(?:map_\w+|bump|disp|norm|refl)\s+(.+)$/gim)) need.add(find(line.split(/\s+/).pop()));
+    }
+  } catch { return others; }
+  need.delete(undefined);
+  return [...need];
+}
+async function modelsFrom(ctx, files) {
+  const all = await expandFiles(files), mains = all.filter((f) => MODEL_RE.test(f.name)), others = all.filter((f) => !MODEL_RE.test(f.name));
+  if (!mains.length) { ctx.toast('No .glb, .gltf, .obj or .stl file found'); return []; }
+  const out = [];
+  for (const m of mains) {
+    const extra = mains.length === 1 ? others : await helpersOf(m, others);
+    const id = 'a' + uid();
+    await assetSet(id, { name: m.name, files: [m, ...extra] });
+    out.push(newObject('model', { asset: id, name: baseName(m.name).replace(/\.[^.]+$/, '') }));
+  }
+  return out;
+}
+
+// ---- Picking several objects in the Scene list ----
+let pick = null; // Set of object / cluster ids while picking, else null
+export const picking = () => !!pick;
+export function startPick(ctx, ids = []) { pick = new Set(ids); ctx.refresh(); }
+export function endPick(ctx) { pick = null; ctx.refresh(); }
+// A tap in the viewer while picking: a cluster piece picks its whole cluster.
+export function togglePick(ctx, id) {
+  const o = state.project.objects.find((x) => x.id === id); if (!pick || !o) return;
+  const k = o.cluster || o.id; if (pick.has(k)) pick.delete(k); else pick.add(k); ctx.refresh();
+}
+const pickedObjects = (p) => p.objects.filter((o) => pick && (pick.has(o.id) || (o.cluster && pick.has(o.cluster))));
 
 function addSheet(ctx) {
   const add = (o) => { ctx.closeOverlay(); ctx.add(o); };
@@ -398,23 +529,23 @@ function addSheet(ctx) {
     el('h4', {}, 'Shapes'),
     el('div', { class: 'tiles icons' }, ...SHAPE_TILES.map(([s, ic]) =>
       el('button', { class: 'tile', onclick: () => add(newObject('shape', { shape: s })) }, el('b', {}, ic), el('span', {}, newObject('shape', { shape: s }).name)))),
-    el('h4', {}, 'Collage'),
+    el('h4', {}, 'Cluster'),
     el('div', { class: 'tiles icons' },
-      el('button', { class: 'tile', onclick: () => { ctx.closeOverlay(); addCluster(ctx, 6); } }, el('b', {}, '✳'), el('span', {}, 'Cluster')),
-      el('button', { class: 'tile', onclick: () => { ctx.closeOverlay(); addCluster(ctx, 10); } }, el('b', {}, '❋'), el('span', {}, 'Big cluster'))),
-    hint('A collage of random shapes glued together. Spacing pulls them apart.'),
+      el('button', { class: 'tile', onclick: () => { ctx.closeOverlay(); makeCluster(ctx, randomPieces(state.project, 6)); } }, el('b', {}, '✳'), el('span', {}, 'Random cluster')),
+      el('button', { class: 'tile', onclick: () => { ctx.closeOverlay(); makeCluster(ctx, randomPieces(state.project, 10)); } }, el('b', {}, '❋'), el('span', {}, 'Big random')),
+      el('button', { class: 'tile', disabled: state.project.objects.length < 2, onclick: () => { ctx.closeOverlay(); ctx.select(null); startPick(ctx); ctx.toast('Tick the objects to glue, then tap Make cluster'); } }, el('b', {}, '☑'), el('span', {}, 'From my objects')),
+      fileTile('⇪', 'Upload models', MODEL_ACCEPT, true, async (files) => { ctx.closeOverlay(); ctx.toast('Loading models…'); const l = await modelsFrom(ctx, files); if (l.length) makeCluster(ctx, l); })),
+    hint('Pieces glued into one collage. Upload several models (or one .zip) and each becomes a piece.'),
     el('h4', {}, 'Text & images'),
     el('div', { class: 'tiles icons' },
       el('button', { class: 'tile', onclick: () => add(newObject('text', { text: 'TEXT' })) }, el('b', {}, 'T'), el('span', {}, '3D text')),
       fileTile('▣', 'Extrude PNG / SVG', 'image/png,image/svg+xml,.png,.svg', false, async (files) => {
         const id = await storeAsset(files); add(newObject('extrude', { asset: id, name: files[0].name.replace(/\.[^.]+$/, '') }));
       }),
-      fileTile('▲', 'Import model', '.obj,.mtl,.glb,.gltf,.stl,.bin,.png,.jpg,.jpeg,.zip', true, async (files) => {
-        const id = await storeAsset(files);
-        const main = files.find((f) => /\.(glb|gltf|obj|stl)$/i.test(f.name));
-        add(newObject('model', { asset: id, name: main ? main.name.replace(/\.[^.]+$/, '') : 'Model' }));
+      fileTile('▲', 'Import models', MODEL_ACCEPT, true, async (files) => {
+        ctx.closeOverlay(); const l = await modelsFrom(ctx, files); if (l.length) ctx.addMany(l);
       })),
-    hint('Models: pick the .obj with its .mtl and textures together, or a .glb, or one .zip.'),
+    hint('Models: .glb, .gltf, .obj (with its .mtl and textures) or .stl. Pick several at once, or one .zip of many: each becomes its own object.'),
     btns(button('Close', ctx.closeOverlay)));
   ctx.openOverlay(sheet, true);
 }
@@ -450,10 +581,10 @@ export function lookPanel(ctx) {
   };
   const moods = Object.entries(MOODS);
   out.push(section('Mood',
-    el('div', { class: 'fxlabel' }, 'Zawada-inspired'),
-    tiles(moods.filter(([, m]) => m.zawada), () => L.mood, pickMood),
+    el('div', { class: 'fxlabel' }, 'Bold color'),
+    tiles(moods.filter(([, m]) => m.bold), () => L.mood, pickMood),
     el('div', { class: 'fxlabel' }, 'Studio'),
-    tiles(moods.filter(([, m]) => !m.zawada), () => L.mood, pickMood)));
+    tiles(moods.filter(([, m]) => !m.bold), () => L.mood, pickMood)));
   out.push(palettePanel(ctx, p));
   out.push(colorMotionPanel(ctx, p));
   out.push(fold('bg', 'Background', true, null,
@@ -486,11 +617,11 @@ export function lookPanel(ctx) {
   return out;
 }
 
-// Palette: filter chips (Zawada-inspired · Classic · Mine), then the colors as swatch strips.
+// Palette: filter chips (Bold · Classic · Mine), then the colors as swatch strips.
 let palGroup = null;
 function palettePanel(ctx, p) {
   const cur = findPalette(p.look.palette), mine = myPalettes();
-  const group = palGroup || (cur && cur.group) || 'zawada';
+  const group = palGroup || (cur && cur.group) || 'bold';
   const groups = [...PALETTE_GROUPS.map(([k, l]) => [k, l]), ['mine', `Mine${mine.length ? ' ' + mine.length : ''}`]];
   const pick = (cols) => commit(() => applyPalette(p, cols));
   const strip = (key, label, cols, del) => el('button', { class: 'pal' + (cur && cur.key === key ? ' on' : ''), title: label, onclick: () => pick(cols) },
