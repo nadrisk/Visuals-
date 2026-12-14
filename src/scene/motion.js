@@ -6,7 +6,7 @@ import { trig } from './rhythm.js';
 
 // ---- copies ----
 export const ARRAYS = [['none', 'None'], ['line', 'Line'], ['ring', 'Ring'], ['grid', 'Grid'], ['scatter', 'Scatter'], ['stack', 'Stack']];
-export const defaultArray = () => ({ kind: 'none', count: 6, spacing: 0.3, twist: 0, face: 'around', seed: 1 });
+export const defaultArray = () => ({ kind: 'none', count: 6, spacing: 0.3, twist: 0, face: 'around', seed: 1, vary: 0 });
 export const MAX_COPIES = { line: 24, ring: 24, grid: 36, scatter: 36, stack: 12 };
 
 function rng(seed) { let s = (seed * 2654435761) >>> 0 || 1; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
@@ -36,6 +36,10 @@ export function arrayOffsets(A, r1, h) {
     }
   } else if (A.kind === 'stack') for (let i = 0; i < n; i++) out.push({ x: 0, y: i * h * (1 + A.spacing), z: 0, rot: 0 });
   out.forEach((o, i) => { o.rot += i * (A.twist || 0); });
+  if (A.vary) { // Vary: copies come in different sizes and turns (the object itself stays as set)
+    const rand = rng(A.seed * 7 + 3);
+    out.forEach((o, i) => { const s = rand(), r = rand(); if (i) { o.s = 1 + A.vary * (s * 1.1 - 0.65); o.rot += A.vary * (r * 2 - 1) * 180; } });
+  }
   return out;
 }
 
@@ -68,18 +72,19 @@ export function keyState(project, id, t) {
 }
 
 // ---- beat reactions ----
-export const REACTIONS = [['none', 'None'], ['pulse', 'Pulse'], ['hop', 'Hop'], ['spin', 'Spin step'], ['swap', 'Swap']];
+export const REACTIONS = [['none', 'None'], ['pulse', 'Pulse'], ['hop', 'Hop'], ['spin', 'Spin step'], ['burst', 'Burst'], ['swap', 'Swap']];
 export const REACTION_HINT = {
   none: 'Holds still (cue keys and Spin still apply).',
   pulse: 'Swells bigger on each hit and settles back.',
   hop: 'Jumps up on each hit and lands again.',
   spin: 'Turns a step on each hit.',
+  burst: 'Bursts outward on each hit (copies fly apart) and pulls back together.',
   swap: 'All objects set to Swap take turns: one shows at a time, the next one on each hit.',
 };
 export const defaultMotion = () => ({ mode: 'none', trigger: 'kick', amount: 0.6, ripple: 0, spin: 0 });
 
 export function reaction(m, t, ctx) {
-  const r = { size: 1, turn: 0, lift: 0 };
+  const r = { size: 1, turn: 0, lift: 0, spread: 1 };
   if (!m || m.mode === 'none' || m.mode === 'swap') return r;
   const h = trig(ctx, m.trigger, t, false);
   if (h.dt > 1e8) return r;
@@ -87,6 +92,10 @@ export function reaction(m, t, ctx) {
   if (m.mode === 'pulse') r.size = 1 + a * 0.3 * h.v * Math.exp(-h.dt / 0.14);
   else if (m.mode === 'hop') { const T = 0.32; r.lift = h.dt < T ? a * 0.45 * h.v * Math.sin((Math.PI * h.dt) / T) : 0; }
   else if (m.mode === 'spin') r.turn = (h.k + smooth(h.dt / 0.2)) * 90 * a;
+  else if (m.mode === 'burst') {
+    const e = h.v * smooth(h.dt / 0.04) * Math.exp(-h.dt / 0.28);
+    r.spread = 1 + a * 1.6 * e; r.size = 1 + a * 0.18 * e; r.turn = a * 35 * e;
+  }
   return r;
 }
 

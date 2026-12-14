@@ -20,6 +20,7 @@ import { RESOLUTIONS, FPS, exportRange } from '../export/exporter.js';
 import { ASPECTS } from '../scene/world.js';
 import { ARRAYS, MAX_COPIES, REACTIONS, REACTION_HINT, keyValue, isKeyed } from '../scene/motion.js';
 import { EFFECTS, addFx, removeFx, fxOn } from '../scene/effects.js';
+import { DEFORMS, DEFORM_HINT, deformRange } from '../scene/deform.js';
 import { ARRANGE, arrange } from '../scene/arrange.js';
 import { SHAPES, RATES, MAX_LFOS, newLfo, wave, lfoTargets } from '../scene/lfo.js';
 
@@ -140,10 +141,32 @@ function effectCard(ctx, o, f, sep) {
         A.kind = k; A.count = Math.min(A.count, MAX_COPIES[k]); sep(); }),
       slider('Count', () => A.count, (v) => { A.count = Math.round(v); sep(); }, { min: 2, max: MAX_COPIES[A.kind] || 24, step: 1 }),
       slider('Spacing', () => A.spacing, (v) => { A.spacing = v; sep(); }, { min: 0, max: 3, step: 0.01 }),
-      A.kind === 'scatter' ? btns(button('🎲 Shuffle', () => commit(() => { A.seed = (A.seed % 9973) + 1; sep(); }))) : null,
+      slider('Vary', () => A.vary || 0, (v) => { A.vary = v; sep(); }, { min: 0, max: 1, step: 0.01 }),
+      A.kind === 'scatter' || A.vary ? btns(button('🎲 Shuffle', () => commit(() => { A.seed = (A.seed % 9973) + 1; sep(); }))) : null,
       more('copies',
         slider('Twist', () => A.twist, (v) => { A.twist = v; }, { min: -90, max: 90, step: 1, unit: '°' }),
         A.kind === 'ring' ? seg('Facing', [['around', 'Around'], ['same', 'Same way']], () => A.face, (v) => { A.face = v; }) : null));
+  }
+  if (f.type === 'deform') {
+    const D = o.deform, [lo, hi] = deformRange(D.kind), K = (build) => keyCtl(ctx, o, 'deform.amount', DK, build);
+    return fxCard('fx:deform', 'Deform', `${label(DEFORMS, D.kind)} ${Math.round(D.amount * 100)}%`, f.on, on, rm,
+      choice(null, DEFORMS, () => D.kind, (k) => { D.kind = k; const [a, b] = deformRange(k); D.amount = Math.max(a, Math.min(b, D.amount)); }),
+      hint(DEFORM_HINT[D.kind]),
+      K((get, set) => slider('Amount', get, set, { min: lo, max: hi, step: 0.01 })),
+      D.kind === 'bend' ? slider('Direction', () => D.angle, (v) => { D.angle = v; }, { min: -180, max: 180, step: 1, unit: '°' }) : null,
+      D.kind === 'wobble' ? slider('Speed', () => D.speed, (v) => { D.speed = v; }, { min: 0.25, max: 4, step: 0.05, unit: '×' }) : null);
+  }
+  if (f.type === 'echo') {
+    const E = o.echo;
+    return fxCard('fx:echo', 'Echo trail', `${E.style === 'solid' ? 'Solid' : 'Ghost'} × ${E.count}`, f.on, on, rm,
+      seg(null, [['ghost', 'Ghost'], ['solid', 'Solid']], () => E.style, (v) => { E.style = v; }),
+      slider('Count', () => E.count, (v) => { E.count = Math.round(v); }, { min: 1, max: 8, step: 1 }),
+      slider('Lag', () => E.lag, (v) => { E.lag = v; }, { min: 0.05, max: 1, step: 0.01, unit: ' beat' }),
+      hint('Trails show while it moves: keys, beat motion, spin or LFOs.'),
+      more('echo',
+        E.style === 'ghost' ? slider('Fade', () => E.fade, (v) => { E.fade = v; }, { min: 0, max: 1, step: 0.01 })
+          : slider('Colors', () => E.tint, (v) => { E.tint = v; }, { min: 0, max: 1, step: 0.01 }),
+        slider('Shrink', () => E.shrink, (v) => { E.shrink = v; }, { min: 0, max: 0.9, step: 0.01 })));
   }
   if (f.type === 'motion') {
     const M = o.motion, act = M.mode !== 'none' && M.mode !== 'swap';
@@ -158,6 +181,7 @@ function effectCard(ctx, o, f, sep) {
   return null;
 }
 
+const DK = { base: (o) => o.deform.amount, setBase: (o, v) => { o.deform.amount = v; }, toKey: (o, v) => v, fromKey: (o, v) => v, neutral: (o) => o.deform.amount };
 // Slice values that can be keyed with ◆ (absolute values).
 const SK = (k) => ({ base: (o) => o.slice[k], setBase: (o, v) => { o.slice[k] = v; }, toKey: (o, v) => v, fromKey: (o, v) => v, neutral: (o) => o.slice[k] });
 const FOCUS_LABEL = { layers: 'Bottom ↔ top', slices: 'Left ↔ right', wedges: 'Around' };

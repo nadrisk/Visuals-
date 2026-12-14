@@ -9,13 +9,25 @@ import { buildText, extrudeLoops, imageLoops } from './extrude.js';
 import { makeMaterial, applySurface, surfaceColors } from './materials.js';
 import { assetGet } from '../core/store.js';
 import { arrayOffsets, keyState, keyValue, reaction, swapState, spinAngle } from './motion.js';
-import { modV, modUp } from './lfo.js';
-import { activeArray, activeMotion, activeSlice } from './effects.js';
+import { modV, modUp, lfoMods } from './lfo.js';
+import { activeArray, activeMotion, activeSlice, activeDeform, activeEcho } from './effects.js';
+import { deformOf, deformValues } from './deform.js';
+import { flowColors, along } from './colormotion.js';
 import { sliceLayout, pieceMotion, pieceColors, slicePalette, SliceCapPlugin, MAX_PIECES, PIECE_BUDGET } from './slice.js';
 import { trig } from './rhythm.js';
 import { sortedCues } from './camera.js';
 
 const D2R = Math.PI / 180;
+// Put a unit (object, copy or echo) where poses() says.
+function place(node, p) {
+  node.setEnabled(p.sz > 1e-3); if (!(p.sz > 1e-3)) return;
+  node.scaling.setAll(p.sz); node.rotation.set(0, p.ry, 0); node.position.set(p.x, p.y, p.z);
+}
+function setDeform(m, D, dv, n) {
+  if (!dv) { if (m.deform) m.deform.on = false; return; }
+  const P = deformOf(m), a = (D.angle || 0) * D2R;
+  P.on = true; P.h = [n.hx, n.hy, n.hz]; P.p = [dv.kind, dv.amount, dv.phase, 0]; P.dir = [Math.cos(a), Math.sin(a)];
+}
 // Model importers are only downloaded the first time a model is used.
 let loaders = null;
 const loadLoaders = () => loaders || (loaders = Promise.all([
@@ -58,13 +70,13 @@ function toPBR(mat, scene) {
 function shapeMesh(shape, scene) {
   const M = MeshBuilder;
   switch (shape) {
-    case 'box': return M.CreateBox('m', { size: 1 }, scene);
+    case 'box': { const m = M.CreateBox('m', { size: 1 }, scene); m.increaseVertices(10); return m; }
     case 'torus': { const m = M.CreateTorus('m', { diameter: 1, thickness: 0.36, tessellation: 64 }, scene); m.rotation.x = Math.PI / 2; return m; }
     case 'knot': return M.CreateTorusKnot('m', { radius: 0.42, tube: 0.14, radialSegments: 220, tubularSegments: 36 }, scene);
-    case 'cylinder': return M.CreateCylinder('m', { height: 1, diameter: 0.75, tessellation: 64 }, scene);
-    case 'cone': return M.CreateCylinder('m', { height: 1, diameterTop: 0, diameterBottom: 0.85, tessellation: 64 }, scene);
+    case 'cylinder': return M.CreateCylinder('m', { height: 1, diameter: 0.75, tessellation: 64, subdivisions: 24 }, scene);
+    case 'cone': return M.CreateCylinder('m', { height: 1, diameterTop: 0, diameterBottom: 0.85, tessellation: 64, subdivisions: 24 }, scene);
     case 'capsule': return M.CreateCapsule('m', { height: 1, radius: 0.27, tessellation: 32, capSubdivisions: 12 }, scene);
-    case 'gem': return M.CreateIcoSphere('m', { radius: 0.6, subdivisions: 1, flat: true }, scene);
+    case 'gem': { const m = M.CreateIcoSphere('m', { radius: 0.6, subdivisions: 1, flat: true }, scene); m.increaseVertices(6); return m; }
     default: return M.CreateSphere('m', { diameter: 1, segments: 64 }, scene);
   }
 }
@@ -79,7 +91,7 @@ export class Objects {
 
   casters() {
     const out = [];
-    for (const n of this.nodes.values()) { out.push(...n.meshes); for (const c of n.copies || []) out.push(...c.insts); for (const P of n.pieces || []) out.push(...P.meshes); } // copies and slices cast their own shadows
+    for (const n of this.nodes.values()) { out.push(...n.meshes); for (const c of n.copies || []) out.push(...c.insts); for (const P of n.pieces || []) out.push(...P.meshes); if (n.echoSolid) for (const E of n.echoes || []) for (const u of E.units) out.push(...u.meshes); } // copies and slices cast their own shadows
     return out;
   }
 
@@ -88,7 +100,7 @@ export class Objects {
     for (const [id, n] of this.nodes) if (!ids.has(id)) { this.dispose(n); this.nodes.delete(id); this.onChange(); }
     const jobs = [];
     for (const o of project.objects) {
-      const sig = [o.kind, o.shape, o.asset, o.text, o.font, o.depth, o.spacing].join('|');
+      const sig = [o.kind, o.shape, o.asset, o.text, o.font, o.depth, o.spacing, o.kind === 'text' && !!activeDeform(o)].join('|');
       let n = this.nodes.get(o.id);
       if (!n || n.sig !== sig) {
         if (n) this.dispose(n);
@@ -102,6 +114,7 @@ export class Objects {
   }
 
   dispose(n) {
+    this.clearEchoes(n);
     this.clearPieces(n);
     this.clearCopies(n);
     n.root.dispose(false, true);
@@ -134,6 +147,7 @@ export class Objects {
       const r = await buildText(o.id, o.text, { font: o.font, depth: o.depth, spacing: o.spacing }, scene);
       r.root.parent = pivot; meshes = r.letters.map((l) => l.mesh);
       if (!meshes.length) throw new Error('no letters to show');
+      if (activeDeform(o)) for (const m of meshes) m.increaseVertices(4); // more points to bend
     } else if (o.kind === 'extrude') {
       const a = await assetGet(o.asset); if (!a) throw new Error('image file missing on this device');
       const f = a.files[0];
@@ -157,6 +171,10 @@ export class Objects {
     ({ min, max } = n.root.getHierarchyBoundingVectors(true));
     n.hx = (max.x - min.x) / 2; n.hy = (max.y - min.y) / 2; n.hz = (max.z - min.z) / 2;
     for (const m of meshes) ensureUVs(m, s);
+    // each mesh's transform into the object's own space (deforms work there)
+    n.root.computeWorldMatrix(true);
+    const rinv = n.root.getWorldMatrix().clone().invert();
+    for (const m of meshes) { m.computeWorldMatrix(true); const r = m.getWorldMatrix().multiply(rinv); m._dfRel = [r, r.clone().invert()]; }
     n.meshes = meshes; n.matPreset = null; n.ready = true;
   }
 
@@ -231,43 +249,127 @@ export class Objects {
   }
 
   // Place everything for time t. ctx = { hits, bpm, offset } for beat reactions.
+  // Where every unit (the object and its copies) is at time t: [{ sz, x, y, z, ry }] (sz 0 = hidden).
+  poses(project, o, f, t, ctx, mods) {
+    const swap = swapState(project, t, ctx);
+    const k = keyState(project, o.id, t), m = activeMotion(o);
+    k.lift += o.lift || 0;
+    if (mods) { // LFOs on this object
+      k.turn += 180 * modV(mods, `obj.${o.id}.turn`); k.size *= Math.max(0.05, 1 + 0.5 * modV(mods, `obj.${o.id}.size`)); k.lift += 0.5 * modUp(mods, `obj.${o.id}.lift`);
+    }
+    let show = k.show;
+    if (swap && m && m.mode === 'swap') show *= swap.on === o.id ? swap.pop : 0;
+    const turn0 = o.turn + k.turn + spinAngle(m, t, ctx.bpm), a = turn0 * D2R, ca = Math.cos(a), sa = Math.sin(a);
+    const ox = o.place === 'on' ? (project.objects.find((x) => x.id === o.on) || o).x : o.x;
+    const oz = o.place === 'on' ? (project.objects.find((x) => x.id === o.on) || o).z : o.z;
+    return f.offs.map((q, i) => {
+      const r = reaction(m, t - i * (m ? m.ripple : 0), ctx), v = q.s || 1;
+      const grow = k.size * r.size, sz = o.size * grow * show * v;
+      if (sz <= 1e-3) return { sz: 0 };
+      const sp = grow * (r.spread || 1);
+      return {
+        sz, ry: (turn0 + q.rot + r.turn) * D2R,
+        x: ox + (q.x * ca + q.z * sa) * sp, z: oz + (-q.x * sa + q.z * ca) * sp,
+        y: f.base + k.lift + r.lift + q.y * sp + f.hy * grow * show * v,
+      };
+    });
+  }
+
+  // Place everything for time t. ctx = { hits, bpm, offset } for beat reactions.
   evaluate(project, t = 0, ctx = { bpm: 120, offset: 0 }, mods = null) {
     this.project = project;
-    const swap = swapState(project, t, ctx);
     for (const o of project.objects) {
       const n = this.nodes.get(o.id); if (!n || !n.ready) continue;
       const f = this.footprint(o), offs = f.offs;
       this.ensureCopies(n, offs.length);
       const all = [{ node: n.root }, ...n.copies];
-      if (o.hidden) { for (const c of all) c.node.setEnabled(false); continue; }
-      const k = keyState(project, o.id, t), m = activeMotion(o);
-      k.lift += o.lift || 0;
-      if (mods) { // LFOs on this object
-        k.turn += 180 * modV(mods, `obj.${o.id}.turn`); k.size *= Math.max(0.05, 1 + 0.5 * modV(mods, `obj.${o.id}.size`)); k.lift += 0.5 * modUp(mods, `obj.${o.id}.lift`);
-      }
-      let show = k.show;
-      if (swap && m && m.mode === 'swap') show *= swap.on === o.id ? swap.pop : 0;
-      const turn0 = o.turn + k.turn + spinAngle(m, t, ctx.bpm), a = turn0 * D2R, ca = Math.cos(a), sa = Math.sin(a);
-      const ox = o.place === 'on' ? (project.objects.find((x) => x.id === o.on) || o).x : o.x;
-      const oz = o.place === 'on' ? (project.objects.find((x) => x.id === o.on) || o).z : o.z;
-      offs.forEach((q, i) => {
-        const c = all[i]; if (!c) return;
-        const r = reaction(m, t - i * (m ? m.ripple : 0), ctx);
-        const sz = o.size * k.size * r.size * show;
-        c.node.setEnabled(sz > 1e-3);
-        if (sz <= 1e-3) return;
-        const grow = k.size * r.size;
-        const px = ox + (q.x * ca + q.z * sa) * grow, pz = oz + (-q.x * sa + q.z * ca) * grow;
-        c.node.scaling.setAll(sz);
-        c.node.rotation.set(0, (turn0 + q.rot + r.turn) * D2R, 0);
-        c.node.position.set(px, f.base + k.lift + r.lift + q.y * grow + f.hy * k.size * r.size * show, pz);
-      });
+      if (o.hidden) { for (const c of all) c.node.setEnabled(false); this.clearEchoes(n); continue; }
+      const P = this.poses(project, o, f, t, ctx, mods);
+      P.forEach((p, i) => { const c = all[i]; if (c) place(c.node, p); });
       const cm = ctx.cm, mc = o.material.color;
       n.col = cm && mc && cm.on('objects') ? cm(mc) : mc; // color motion
       if (n.mat) applySurface(n.mat, n.col === mc ? o.material : { ...o.material, color: n.col });
       const S = activeSlice(o);
       if (S && !o.hidden) { this.ensurePieces(o, n, all.slice(0, offs.length)); this.placePieces(project, o, n, t, ctx, mods); } else if (n.pieces && n.pieces.length) this.clearPieces(n);
+      const D = activeDeform(o), dv = D ? deformValues(project, o, t, ctx, mods) : null;
+      for (const m of this.matsOf(n)) setDeform(m, D, dv, n);
+      if (D) for (const m of n.meshes) m.renderOutline = false; // the outline can't follow a deformed shape
+      const E = activeEcho(o);
+      if (E) { this.ensureEchoes(o, n, E, offs.length); this.placeEchoes(project, o, n, E, f, t, ctx, mods); } else if (n.echoes && n.echoes.length) this.clearEchoes(n);
     }
+  }
+
+  // Every material the object draws with (its surface or the model's own, and slice pieces).
+  matsOf(n) {
+    const out = n.mat ? [n.mat] : n.original ? [...new Set(n.original.values())] : [];
+    for (const P of n.pieces || []) out.push(...P.mats);
+    return out;
+  }
+
+  // ---- echo trail: the object (and its copies) a little earlier in time ----
+  clearEchoes(n) {
+    for (const E of n.echoes || []) { E.node.dispose(false, false); for (const m of E.mats) { m.bumpTexture = null; m.dispose(false, true); } }
+    if (n.echoes && n.echoes.length) this.onChange();
+    n.echoes = []; n.echoSig = null; n.echoSolid = false;
+  }
+  ensureEchoes(o, n, E, units) {
+    const N = Math.max(1, Math.min(8, E.count)), U = Math.min(units, Math.max(1, Math.floor(48 / N)));
+    const sig = [N, U, E.style, n.matPreset, n.mat ? n.mat.uniqueId : 'o', n.meshes.length].join('|');
+    if (n.echoSig === sig) return;
+    this.clearEchoes(n);
+    const ghost = E.style !== 'solid', echoes = [];
+    for (let j = 0; j < N; j++) {
+      const node = new TransformNode(`${o.id}-echo${j}`, this.scene), mats = new Map(), list = [];
+      for (let u = 0; u < U; u++) {
+        const un = new TransformNode(`${o.id}-e${j}-u${u}`, this.scene); un.parent = node; un.rotationQuaternion = null;
+        const meshes = [];
+        n.meshes.forEach((m, k) => {
+          let cl;
+          if (u === 0) {
+            const sc = new Vector3(), q = new Quaternion(), tr = new Vector3(); m._dfRel[0].decompose(sc, q, tr);
+            cl = m.clone(`${m.name}-e${j}`, null, true); cl.scaling = sc; cl.rotationQuaternion = q; cl.position = tr; cl._dfRel = m._dfRel;
+            let cm = mats.get(m.material);
+            if (!cm) {
+              const src = m.material; cm = src.clone(src.name + '-echo' + j);
+              if (cm.bumpTexture) { cm.bumpTexture.dispose(); cm.bumpTexture = null; }
+              cm.preset = src.preset; cm.src = src;
+              if (ghost) { cm.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND; cm.alpha = 0.4; }
+              mats.set(src, cm);
+            }
+            cl.material = cm; cl.isVisible = true;
+          } else {
+            const base = list[0].meshes[k]; cl = base.createInstance(`${base.name}-u${u}`);
+            cl.scaling = base.scaling.clone(); cl.rotationQuaternion = base.rotationQuaternion.clone(); cl.position = base.position.clone();
+          }
+          cl.parent = un; cl.isPickable = false; cl.receiveShadows = !ghost; cl.renderOutline = false;
+          meshes.push(cl);
+        });
+        list.push({ node: un, meshes });
+      }
+      echoes.push({ node, units: list, mats: [...mats.values()] });
+    }
+    n.echoes = echoes; n.echoSig = sig; n.echoSolid = !ghost;
+    this.onChange();
+  }
+  placeEchoes(project, o, n, E, f, t, ctx, mods) {
+    const N = n.echoes.length, lag = (E.lag * 60) / (ctx.bpm || 120), D = activeDeform(o);
+    const loop = E.style === 'solid' ? flowColors(project) : null;
+    n.echoes.forEach((Ej, j) => {
+      const tj = t - (j + 1) * lag, mj = mods ? lfoMods(project, tj, ctx) : null, P = this.poses(project, o, f, tj, ctx, mj), w = 1 - (j + 1) / (N + 1);
+      const shrink = 1 - E.shrink * (j + 1) / N;
+      Ej.units.forEach((u, i) => {
+        const p = P[i];
+        if (!p || !p.sz) { u.node.setEnabled(false); return; }
+        place(u.node, { ...p, sz: p.sz * shrink, y: p.y - n.hy * p.sz * (1 - shrink) });
+      });
+      const col = loop ? along(loop, (j + 1) / (N + 1) + (E.tint || 0)) : n.col;
+      const dv = D ? deformValues(project, o, tj, ctx, mj) : null;
+      for (const cm of Ej.mats) {
+        if (cm.preset && cm.src === n.mat) { surfaceColors(cm, { ...o.material, color: col || o.material.color }); cm.bumpTexture = n.mat.bumpTexture; }
+        if (E.style !== 'solid') cm.alpha = Math.max(0.03, 0.6 * Math.pow(w, 0.5 + 1.5 * (E.fade ?? 0.5)));
+        setDeform(cm, D, dv, n);
+      }
+    });
   }
 
   // ---- slice ----
@@ -298,7 +400,7 @@ export class Objects {
         const node = new TransformNode(`${o.id}-u${ui}-p${i}`, this.scene); node.parent = u.node; node.rotationQuaternion = new Quaternion();
         const mats = new Map(), meshes = [];
         n.meshes.forEach((m, j) => {
-          const cl = m.clone(`${m.name}-s${ui}-${i}`, null, true); cl.parent = node;
+          const cl = m.clone(`${m.name}-s${ui}-${i}`, null, true); cl.parent = node; cl._dfRel = m._dfRel;
           const sc = new Vector3(), q = new Quaternion(), tr = new Vector3(); rel[j].decompose(sc, q, tr);
           cl.scaling = sc; cl.rotationQuaternion = q; cl.position = tr;
           let cm = mats.get(m.material);
