@@ -5,7 +5,7 @@ import { floorPad } from './floorpad.js';
 import { state, commit, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
 import { RHYTHMS, RHYTHM_HINT, TRIGGERS, EVENT_TYPES, POSITIONS } from '../scene/rhythm.js';
 import { SETUPS, PLACES, PATHS, PATH_HINT, GLOWS as EMIT_GLOWS, MAX_EMITTERS, newEmitter } from '../scene/emitters.js';
-import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX, GLITCHES, GLITCH_HINT } from '../scene/camera.js';
+import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX, GLITCHES, GLITCH_HINT, SYNCED, CYCLES, CYCLE_HINT, DIRS, VSTYLES } from '../scene/camera.js';
 import { audio, detectTempo } from '../core/audio.js';
 import { assetSet } from '../core/store.js';
 import { separate, MIN_FLOAT, sliceValues } from '../scene/objects.js';
@@ -22,7 +22,7 @@ import { ARRAYS, MAX_COPIES, REACTIONS, REACTION_HINT, keyValue, keyChoice, isKe
 import { EFFECTS, RECIPES, applyRecipe, addFx, removeFx, fxOn } from '../scene/effects.js';
 import { DEFORMS, DEFORM_HINT, deformRange } from '../scene/deform.js';
 import { ARRANGE, arrange } from '../scene/arrange.js';
-import { SHAPES, RATES, MAX_LFOS, newLfo, wave, lfoTargets } from '../scene/lfo.js';
+import { SHAPES, RATES, MAX_LFOS, newLfo, wave, lfoTargets, lfoTab, TAB_DEFAULT } from '../scene/lfo.js';
 
 const KIND_ICON = { shape: '◆', model: '▲', text: 'T', extrude: '▣' };
 const SHAPE_TILES = [['sphere', '●'], ['box', '■'], ['torus', '◎'], ['knot', '∞'], ['cylinder', '▮'], ['cone', '▲'], ['capsule', '⬮'], ['gem', '◆'], ['bloom', '✿']];
@@ -114,7 +114,8 @@ export function objectsPanel(ctx) {
 
   out.push(el('div', { class: 'fxlabel' }, 'Effects'));
   for (const f of o.fx) out.push(effectCard(ctx, o, f, sep));
-  out.push(btns(button('＋ Effect', () => effectSheet(ctx, o, sep))), arrangeAll);
+  out.push(btns(button('＋ Effect', () => effectSheet(ctx, o, sep))));
+  out.push(lfoSection('obj', o.id), arrangeAll);
   return out;
 }
 
@@ -333,6 +334,7 @@ export function lookPanel(ctx) {
       slider('Warmth', () => G.warmth, setG('warmth'), { min: -1, max: 1, step: 0.01 }),
       slider('Vignette', () => G.vignette, setG('vignette'), { min: 0, max: 1, step: 0.01 }),
       slider('Grain', () => G.grain, setG('grain'), { min: 0, max: 1, step: 0.01 }))));
+  out.push(lfoSection('look'));
   return out;
 }
 
@@ -400,7 +402,10 @@ export function lightPanel(ctx) {
       if (SETUPS[v].world) Object.assign(p.world, SETUPS[v].world);
       openEmitter = 0;
     })));
-  out.push(section('Emitters', ...emitterRows(p),
+  out.push(section('Emitters',
+    p.emitters.length ? toggle('Show glows', () => rig.glows !== false, (v) => { rig.glows = v; }) : null,
+    p.emitters.length && rig.glows === false ? hint('Glows hidden: the lights still shine on everything.') : null,
+    ...emitterRows(p),
     p.emitters.length < MAX_EMITTERS ? btns(button('＋ Add emitter', () => commit(() => {
       const c = (MOODS[L.mood] || MOODS.studio).rig; p.emitters.push(newEmitter({ color: c[p.emitters.length % c.length], path: 'orbit', place: 'side' }));
       openEmitter = p.emitters.length - 1;
@@ -434,6 +439,7 @@ export function lightPanel(ctx) {
       slider('Softness', () => L.softness, (v) => { L.softness = v; }, { min: 0, max: 1, step: 0.01 }))));
   out.push(fold('air', 'Haze', false, rig.haze > 0.001 ? rig.haze.toFixed(2) : 'off',
     slider('Haze', () => rig.haze, (v) => { rig.haze = v; }, { min: 0, max: 1, step: 0.01 })));
+  out.push(lfoSection('light'));
   return out;
 }
 
@@ -455,8 +461,8 @@ function emitterRows(p) {
       slider('Brightness', () => e.power, (v) => { e.power = v; }, { min: 0, max: 3, step: 0.01 }),
       choice('Path', PATHS, () => e.path, (v) => { e.path = v; }),
       e.path === 'still' ? null : slider('Speed', () => e.speed, (v) => { e.speed = v; }, { min: -3, max: 3, step: 0.05 }),
+      seg('Glow', EMIT_GLOWS, () => e.glow || 'soft', (v) => { e.glow = v; }),
       more('emitter',
-        seg('Glow', EMIT_GLOWS, () => e.glow || 'soft', (v) => { e.glow = v; }),
         slider('Size', () => e.size, (v) => { e.size = v; }, { min: 0.3, max: 3, step: 0.01 }),
         dial('Angle', () => e.angle, (v) => { e.angle = v; }, { snap: () => false }),
         hint(PATH_HINT[e.path])),
@@ -495,6 +501,20 @@ function eventSections(ctx) {
 const EVENT_LABEL = Object.fromEntries(EVENT_TYPES);
 const POS_LABEL = { front: 'front', back: 'behind', rig: 'all' };
 
+// Speed of the cue's move: synced moves loop once every N bars; the rest (and Free) use a speed.
+function moveControls(c) {
+  if (c.move === 'none') return [];
+  if (!SYNCED[c.move]) return [slider('Speed', () => c.speed, (v) => { c.speed = v; }, { min: -3, max: 3, step: 0.05 })];
+  const free = !(c.bars > 0);
+  return [
+    seg('Cycle', CYCLES, () => c.bars || 0, (v) => { c.bars = v; }),
+    free ? slider('Speed', () => c.speed, (v) => { c.speed = v; }, { min: -3, max: 3, step: 0.05 }) : seg('Way', DIRS[c.move], () => c.dir || 1, (v) => { c.dir = v; }),
+    !free && c.move === 'vertigo' ? slider('Depth', () => c.depth, (v) => { c.depth = v; }, { min: 0, max: 1, step: 0.01 }) : null,
+    !free && c.move === 'vertigo' ? seg('Style', VSTYLES, () => c.vstyle || 'breathe', (v) => { c.vstyle = v; }) : null,
+    free ? hint('Free: its own speed, not tied to the song.') : hint(CYCLE_HINT[c.move] + ' Bars follow the song tempo.'),
+  ];
+}
+
 // ---------- Camera: cues, the camera of the cue being edited, automation ----------
 const TRANS_LABEL = { glide: 'glide', cut: 'cut', push: 'push' };
 const nearestHeight = (e) => HEIGHTS.reduce((a, b) => (Math.abs(b[2] - e) < Math.abs(a[2] - e) ? b : a))[0];
@@ -521,7 +541,7 @@ export function cameraPanel(ctx) {
       el('div', { class: 'chips' }, ...SHOTS.map(([, l, v]) =>
         el('button', { class: 'chip2', onclick: () => { ctx.addCue(); const q = selectedCue(); if (q) commit(() => Object.assign(q, v)); } }, l))),
       hint('Pick a shot to start: it adds a cue at the playhead.')));
-    out.push(lfoSection());
+    out.push(lfoSection('cam'));
     return out;
   }
   out.push(section(null,
@@ -547,10 +567,10 @@ export function cameraPanel(ctx) {
       slider('Height', () => c.elev, (v) => { c.elev = v; }, { min: ELEV_MIN, max: ELEV_MAX, step: 1, unit: '°' }),
       slider('Look up', () => c.tilt, (v) => { c.tilt = v; }, { min: -40, max: 40, step: 1, unit: '°' }),
       hint('Drag in the viewer to change Side and Height.'))));
-  out.push(fold('move', 'Move', true, label(MOVES, c.move),
+  out.push(fold('move', 'Move', true, label(MOVES, c.move) + (SYNCED[c.move] && c.bars > 0 ? ` · ${c.bars} bar${c.bars > 1 ? 's' : ''}` : ''),
     choice(null, MOVES, () => c.move, (v) => { c.move = v; }),
     c.move === 'none' ? null : hint(MOVE_HINT[c.move] || ''),
-    c.move === 'none' ? null : slider('Speed', () => c.speed, (v) => { c.speed = v; }, { min: -3, max: 3, step: 0.05 })));
+    ...moveControls(c)));
   const F = c.fx, active = ['zoom', 'roll', 'shake', 'cuts'].filter((k) => F[k] > 0).length + (c.stutter ? 1 : 0);
   const gl = F.glitch && F.glitch !== 'none';
   out.push(fold('fx', 'FX', false, [gl ? label(GLITCHES, F.glitch) : '', active ? `${active} on the beat` : ''].filter(Boolean).join(' · '),
@@ -565,7 +585,7 @@ export function cameraPanel(ctx) {
       slider('Roll kick', () => F.roll, (v) => { F.roll = v; }, { min: 0, max: 1, step: 0.01 }),
       slider('Beat cuts', () => F.cuts, (v) => { F.cuts = v; }, { min: 0, max: 1, step: 0.01 }),
       seg('Stutter', STUTTERS, () => c.stutter, (v) => { c.stutter = v; }))));
-  out.push(lfoSection());
+  out.push(lfoSection('cam'));
   return out;
 }
 
@@ -581,13 +601,21 @@ function wavePreview(l) {
   return c;
 }
 
-// LFOs: settings that move by themselves, in time with the song.
-function lfoSection() {
-  const p = state.project, targets = lfoTargets(p);
-  const items = p.lfos.map((l, i) => {
+// LFOs: settings that move by themselves, in time with the song. Each tab shows its own; on the
+// Objects tab, only the selected object's.
+const LFO_HINT = {
+  obj: 'Make this object move by itself in time with the song: a pulsing size, a sway, a color shift.',
+  look: 'Make the colors move by themselves: a hue shift, breathing exposure, a pumping vignette.',
+  light: 'Make the lights move by themselves: a key light sweeping around, emitters pulsing.',
+  cam: 'Make the camera move by itself: a slow roll, a breathing zoom, a drifting height.',
+};
+function lfoSection(tab, objId = null) {
+  const p = state.project, targets = lfoTargets(p, tab, objId);
+  const mine = p.lfos.filter((l) => lfoTab(l.target) === tab && (!objId || l.target.startsWith(`obj.${objId}.`)));
+  const items = mine.map((l, i) => {
     const known = targets.some(([v]) => v === l.target);
     return el('div', { class: 'embody' },
-      select(`LFO ${i + 1}`, known ? targets : [[l.target, '(removed)'], ...targets], () => l.target, (v) => { l.target = v; }, { group: true }),
+      select(`LFO ${i + 1}`, known ? targets : [[l.target, '(removed)'], ...targets], () => l.target, (v) => { l.target = v; }),
       choice(null, SHAPES, () => l.shape, (v) => { l.shape = v; }),
       wavePreview(l),
       l.sync ? choice('Cycle', RATES, () => l.beats, (v) => { l.beats = v; })
@@ -596,12 +624,13 @@ function lfoSection() {
       more('lfo',
         seg('Timing', [[true, 'Beat sync'], [false, 'Free']], () => l.sync, (v) => { l.sync = v; }),
         slider('Phase', () => l.phase, (v) => { l.phase = v; }, { min: 0, max: 1, step: 0.01 })),
-      btns(button('Remove', () => commit(() => { p.lfos.splice(i, 1); }), 'danger')));
+      btns(button('Remove', () => commit(() => { p.lfos.splice(p.lfos.indexOf(l), 1); }), 'danger')));
   });
-  return fold('lfos', 'Automation · LFOs', true, p.lfos.length ? String(p.lfos.length) : '',
-    p.lfos.length ? null : hint('Make a setting move by itself in time with the song: a slow roll, a pulsing size, a light sweeping around.'),
+  const first = objId ? `obj.${objId}.size` : TAB_DEFAULT[tab];
+  return fold('lfos-' + tab, 'LFOs', false, mine.length ? String(mine.length) : '',
+    mine.length ? null : hint(LFO_HINT[tab]),
     ...items,
-    p.lfos.length < MAX_LFOS ? btns(button('＋ Add LFO', () => commit(() => { p.lfos.push(newLfo()); }))) : null);
+    mine.length < MAX_LFOS && targets.length ? btns(button('＋ Add LFO', () => commit(() => { p.lfos.push(newLfo({ target: first })); }))) : null);
 }
 
 // ---------- Song sheet (from the ♪ button by the play controls) ----------

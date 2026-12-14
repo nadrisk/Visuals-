@@ -9,7 +9,20 @@ import { audio, bandsAt } from '../core/audio.js';
 import { placeCamera, stutterTime } from './camera.js';
 import { lfoMods, modV } from './lfo.js';
 import { duration } from '../core/state.js';
-import { colorMotionAt, colorMapper } from './colormotion.js';
+import { colorMotionAt, colorMapper, hueTurn } from './colormotion.js';
+
+// An LFO hue shift on top of color motion (or alone): turns every mapped color.
+function withHue(cm, hs) {
+  if (!hs) return cm;
+  const cache = new Map();
+  const map = (h, kind = 'solid', off = 0) => {
+    if (!h) return h;
+    const k = h + kind + off; if (cache.has(k)) return cache.get(k);
+    const v = hueTurn(cm ? cm(h, kind, off) : h, 0.5 * hs); cache.set(k, v); return v;
+  };
+  map.on = (part) => (cm ? cm.on(part) : true); map.st = cm ? cm.st : null;
+  return map;
+}
 
 export const ASPECTS = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:5': 4 / 5 };
 
@@ -34,20 +47,26 @@ export class World {
     t = stutterTime(project, t); // a cue's frame-rate stutter holds the whole picture
     const s = project.song, actx = { hits: audio.hits, bpm: s ? s.bpm : 120, offset: s ? s.offset : 0 };
     actx.bands = (tt) => bandsAt(tt, actx.bpm);
-    const cm = (actx.cm = colorMapper(project, colorMotionAt(project, t, actx.bpm)));
-    const W = project.world, world = cm && cm.on('bg') ? { ...W, bgTop: cm(W.bgTop, 'dark', 0.5), bgBottom: cm(W.bgBottom, 'dark'), floorColor: cm(W.floorColor, 'dark', 0.25) } : W;
-    this.stage.syncWorld(world);
     const mods = lfoMods(project, t, actx);
+    const cm = (actx.cm = withHue(colorMapper(project, colorMotionAt(project, t, actx.bpm)), modV(mods, 'look.hue')));
+    const W = project.world, bh = modV(mods, 'look.bghue'), map = (h, off) => { const c = cm && cm.on('bg') ? cm(h, 'dark', off) : h; return bh ? hueTurn(c, 0.5 * bh) : c; };
+    const world = (cm && cm.on('bg')) || bh ? { ...W, bgTop: map(W.bgTop, 0.5), bgBottom: map(W.bgBottom, 0), floorColor: map(W.floorColor, 0.25) } : W;
+    this.stage.syncWorld(world);
     this.objects.evaluate(project, t, actx, mods);
     const b = this.objects.bounds(project), mood = MOODS[project.look.mood] || MOODS.studio;
     const em = project.emitters.map((e, i) => {
-      const p = modV(mods, `em.${i}.power`), a = modV(mods, `em.${i}.angle`), lit = cm && cm.on('lights');
-      return p || a || lit ? { ...e, power: e.power * Math.max(0, 1 + p), angle: e.angle + 180 * a, color: lit ? cm(e.color, 'solid', i) : e.color } : e;
+      const p = modV(mods, `em.${i}.power`), a = modV(mods, `em.${i}.angle`), z = modV(mods, `em.${i}.size`), hu = modV(mods, `em.${i}.hue`), lit = cm && cm.on('lights');
+      if (project.rig.glows === false) e = { ...e, glow: 'none' }; // light without the glowing ball
+      if (!(p || a || z || hu || lit)) return e;
+      let col = lit ? cm(e.color, 'solid', i) : e.color; if (hu) col = hueTurn(col, 0.5 * hu);
+      return { ...e, power: e.power * Math.max(0, 1 + p), angle: e.angle + 180 * a, size: Math.max(0.1, e.size * (1 + 0.7 * z)), color: col };
     });
     const L = evalLight(project, t, actx, em.length, em.map((e) => e.color));
-    this.lights.update(project.look, b, L.dim);
-    const G = project.grade, ge = modV(mods, 'grade.exposure'), gs = modV(mods, 'grade.saturation'), gw = modV(mods, 'grade.warmth');
-    this.stage.applyGrade(ge || gs || gw ? { ...G, exposure: G.exposure + ge, saturation: G.saturation + 60 * gs, warmth: Math.max(-1, Math.min(1, G.warmth + gw)) } : G, mood);
+    const lk = modV(mods, 'light.key'), la = modV(mods, 'light.keyAngle'), lr = modV(mods, 'light.rim'), LK = project.look;
+    this.lights.update(lk || la || lr ? { ...LK, keyMul: Math.max(0, 1 + lk), keyAngle: LK.keyAngle + 90 * la, rim: Math.max(0, LK.rim * (1 + lr)) } : LK, b, L.dim);
+    const G = project.grade, ge = modV(mods, 'grade.exposure'), gs = modV(mods, 'grade.saturation'), gw = modV(mods, 'grade.warmth'), gc = modV(mods, 'grade.contrast'), gv = modV(mods, 'grade.vignette');
+    this.stage.applyGrade(ge || gs || gw || gc || gv ? { ...G, exposure: G.exposure + ge, saturation: G.saturation + 60 * gs, warmth: Math.max(-1, Math.min(1, G.warmth + gw)),
+      contrast: Math.max(0.3, G.contrast + 0.6 * gc), vignette: Math.max(0, Math.min(1, G.vignette + 0.6 * gv)) } : G, mood);
     this.camera(project, b, t, aspect, actx, mods);
     this.emitters.update(em, L, t, b, project.rig.haze, this.stage.camera, world.bgBottom);
     this.light = L;

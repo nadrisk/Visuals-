@@ -44,8 +44,20 @@ export const MOVE_HINT = {
   pan: 'The camera turns slowly across the scene.',
   tilt: 'The camera tilts slowly from low to high.',
   whip: 'A fast whip-pan that lands on this view.',
-  vertigo: 'Dolly zoom: the subject stays the same size while the world stretches behind it. Negative speed squeezes it.',
+  vertigo: 'Dolly zoom: the subject stays the same size while the world stretches behind it.',
 };
+// Moves that loop can lock to the song: one cycle every N bars. 0 = free speed (older cues).
+export const SYNCED = { orbit: 1, skate: 1, endless: 1, vertigo: 1 };
+export const CYCLES = [[0, 'Free'], [1, '1 bar'], [2, '2'], [4, '4'], [8, '8'], [16, '16']];
+export const CYCLE_HINT = {
+  orbit: 'One full circle per cycle.', skate: 'One full circle per cycle.',
+  endless: 'One new layer opens per cycle.', vertigo: 'Stretches and comes back once per cycle.',
+};
+export const DIRS = {
+  orbit: [[1, '↻ Right'], [-1, '↺ Left']], skate: [[1, '↻ Right'], [-1, '↺ Left']],
+  endless: [[1, 'Zoom in'], [-1, 'Zoom out']], vertigo: [[1, 'Stretch'], [-1, 'Squeeze']],
+};
+export const VSTYLES = [['breathe', 'Breathe'], ['snap', 'Snap back']];
 export const defaultFx = () => ({ on: 'kick', zoom: 0, roll: 0, shake: 0, cuts: 0, glitch: 'none', gamt: 0.5 });
 export const GLITCHES = [['none', 'None'], ['kaleido', 'Kaleido'], ['smear', 'Smear'], ['slit', 'Slit-scan']];
 export const GLITCH_HINT = {
@@ -58,13 +70,14 @@ export const STUTTERS = [[0, 'Off'], [12, '12 fps'], [8, '8 fps'], [6, '6 fps']]
 export function newCue(t, v = {}) {
   return {
     id: Math.random().toString(36).slice(2, 9), t, name: 'Cue', trans: 'glide', focus: 'scene', az: -30, elev: 12, dist: 0.75, lens: 'normal',
-    roll: 0, tilt: 0, move: 'none', speed: 1, fx: defaultFx(), stutter: 0, ...v,
+    roll: 0, tilt: 0, move: 'none', speed: 1, bars: 4, dir: 1, depth: 0.6, vstyle: 'breathe', fx: defaultFx(), stutter: 0, ...v,
   };
 }
 // fill in camera fields added after a cue was saved
 export function upgradeCue(c) {
   if (c.lens === undefined || !(c.lens in LENSES)) c.lens = 'normal';
   c.roll = c.roll || 0; c.tilt = c.tilt || 0; c.move = c.move || 'none'; c.speed = c.speed ?? 1; c.stutter = c.stutter || 0;
+  c.bars = c.bars ?? 0; c.dir = c.dir || 1; c.depth = c.depth ?? 0.6; c.vstyle = c.vstyle || 'breathe';
   c.fx = { ...defaultFx(), ...c.fx };
   return c;
 }
@@ -175,9 +188,24 @@ export function cameraState(project, objects, t, duration, aspect = 16 / 9) {
 const wob = (x, k = 0) => Math.sin(x * 1.3 + k) * 0.5 + Math.sin(x * 2.71 + k * 2.1) * 0.3 + Math.sin(x * 5.93 + k * 3.7) * 0.2;
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
-// Extra motion of the cue playing now. u = seconds into the cue, h = cue length.
-function moveMods(c, u, h, m) {
+// Extra motion of the cue playing now. u = seconds into the cue, h = cue length, bar = seconds per bar.
+function moveMods(c, u, h, m, bar) {
   const s = c.speed ?? 1;
+  if (c.bars > 0 && SYNCED[c.move]) {
+    const p = u / (c.bars * bar), d = c.dir || 1; // p = cycles played
+    switch (c.move) {
+      case 'orbit': m.az += 360 * d * p; break;
+      case 'skate': m.az += 360 * d * p; m.shake += 0.7; m.roll += 5 * wob(u * 1.7, 7); m.elev += 3 * wob(u * 1.1, 8); break;
+      case 'endless': m.loop = d * p; m.loopAmt = 1; break;
+      case 'vertigo': {
+        const fr = p - Math.floor(p), w = c.vstyle === 'snap' ? smooth(Math.min(1, fr / 0.92)) * (fr < 0.92 ? 1 : 1 - (fr - 0.92) / 0.08) : 0.5 - 0.5 * Math.cos(2 * Math.PI * p);
+        const f0 = m.fov0, f = Math.max(8, Math.min(115, f0 * Math.exp(1.1 * d * (c.depth ?? 0.6) * w)));
+        m.dist *= Math.tan((f0 * D2R) / 2) / Math.tan((f * D2R) / 2); m.fov *= f / f0; m.keepSize = true; break;
+      }
+      default:
+    }
+    return;
+  }
   switch (c.move) {
     case 'still': m.az += 1.4 * wob(u * 0.25 * s); m.elev += 0.9 * wob(u * 0.2 * s, 3); m.dist *= 1 + 0.02 * wob(u * 0.3 * s, 5); break;
     case 'orbit': m.az += 14 * s * u; break;
@@ -224,7 +252,7 @@ export function placeCamera(cam, project, objects, t, aspect, duration, ctx = nu
     if (i >= 0) {
       const c = cues[i], nx = cues[i + 1], u = t - c.t, h = (nx ? nx.t : duration) - c.t;
       m.fov0 = fov;
-      moveMods(c, u, h, m);
+      moveMods(c, u, h, m, (60 / ((ctx && ctx.bpm) || 120)) * 4);
       // ease the move out before gliding to the next cue, and in after gliding here
       let w = 1;
       if (nx && nx.trans === 'glide') { const r = Math.min(1.5, h * 0.35); w *= 1 - smooth((u - (h - r)) / r); }
@@ -248,6 +276,8 @@ export function placeCamera(cam, project, objects, t, aspect, duration, ctx = nu
   if (mods) {
     m.roll += 45 * modV(mods, 'cam.roll'); m.az += 90 * modV(mods, 'cam.orbit');
     m.fov *= Math.max(0.3, 1 - 0.4 * modV(mods, 'cam.zoom')); m.dist *= Math.max(0.2, 1 + 0.5 * modV(mods, 'cam.dist'));
+    m.elev += 30 * modV(mods, 'cam.height'); m.pitch += 20 * modV(mods, 'cam.tilt');
+    const gm = modV(mods, 'cam.glitch'); if (gm && m.glitch !== 'none') m.gamt = Math.max(0, Math.min(1, m.gamt + gm));
   }
   az += m.az; elev = Math.max(ELEV_MIN, Math.min(ELEV_MAX, elev + m.elev));
   fov = Math.max(6, Math.min(120, fov * m.fov));
@@ -339,10 +369,10 @@ export function autoCues(project, curves, FR) {
   const LOOKS = {
     intro: { trans: 'glide', elev: 10, dist: 0.9, lens: 'normal', move: 'still', rhythm: { mode: 'hold', trigger: 'beat', level: 0.3 } },
     build: { trans: 'glide', elev: 28, dist: 0.6, lens: 'wide', move: 'push', fx: fx({ on: 'beat', zoom: 0.25 }), rhythm: { mode: 'build', trigger: 'beat', level: 0.9 } },
-    drop: { trans: 'push', elev: -6, dist: 0.12, lens: 'fisheye', tilt: 8, move: 'skate', fx: fx({ on: 'kick', zoom: 0.6, shake: 0.35 }), rhythm: { mode: 'slam', trigger: 'kick', level: 1 } },
+    drop: { trans: 'push', elev: -6, dist: 0.12, lens: 'fisheye', tilt: 8, move: 'skate', bars: 4, fx: fx({ on: 'kick', zoom: 0.6, shake: 0.35 }), rhythm: { mode: 'slam', trigger: 'kick', level: 1 } },
     break: { trans: 'cut', elev: 5, dist: 1, lens: 'long', move: 'still', rhythm: { mode: 'hold', trigger: 'beat', level: 0.12 } },
     tumble: { trans: 'cut', elev: 30, dist: 0.55, lens: 'ultra', move: 'tumble', speed: 1.2, rhythm: { mode: 'hold', trigger: 'beat', level: 0.12 } },
-    part: { trans: 'glide', elev: 16, dist: 0.65, lens: 'normal', move: 'orbit', speed: 0.6, fx: fx({ on: 'kick', roll: 0.4 }), rhythm: { mode: 'chase', trigger: 'kick', level: 0.8 } },
+    part: { trans: 'glide', elev: 16, dist: 0.65, lens: 'normal', move: 'orbit', speed: 0.6, bars: 16, fx: fx({ on: 'kick', roll: 0.4 }), rhythm: { mode: 'chase', trigger: 'kick', level: 0.8 } },
     part2: { trans: 'cut', elev: 70, dist: 0.6, lens: 'tele', roll: 22, move: 'pan', fx: fx({ on: 'bar', cuts: 0.8 }), rhythm: { mode: 'chase', trigger: 'kick', level: 0.8 } },
   };
   const visible = project.objects.filter((o) => !o.hidden).sort((a, b) => b.size - a.size);

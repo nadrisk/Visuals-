@@ -13,7 +13,7 @@ import { setEvolve } from './evolve.js';
 import { modV, modUp, lfoMods } from './lfo.js';
 import { activeArray, activeMotion, activeSlice, activeDeform, activeEcho } from './effects.js';
 import { deformOf, deformValues } from './deform.js';
-import { flowColors, along } from './colormotion.js';
+import { flowColors, along, hueTurn } from './colormotion.js';
 import { sliceLayout, pieceMotion, pieceColors, slicePalette, SliceCapPlugin, MAX_PIECES, PIECE_BUDGET } from './slice.js';
 import { trig } from './rhythm.js';
 import { sortedCues } from './camera.js';
@@ -31,10 +31,10 @@ function setDeform(m, D, dv, n, bv = null) {
   P.a = bv ? [bv.bass, bv.mid, bv.high, bv.petals] : [0, 0, 0, 6]; P.b = bv ? [bv.amount, bv.spin, 0, 0] : [0, 0, 0, 0];
 }
 // Sound bloom: petals swell with the bass, ripples with the mids, spikes with the highs.
-function bloomValues(o, t, ctx) {
+function bloomValues(o, t, ctx, mods) {
   if (o.kind !== 'shape' || o.shape !== 'bloom') return null;
   const B = o.bloom || {}, s = ctx && ctx.bands ? ctx.bands(t) : { bass: 0.5, mid: 0.3, high: 0.2 };
-  return { ...s, petals: Math.round(B.petals ?? 6), amount: B.amount ?? 0.7, spin: ((t * ((ctx && ctx.bpm) || 120)) / 240) * (B.spin ?? 0.25) * Math.PI * 2 };
+  return { ...s, petals: Math.round(B.petals ?? 6), amount: Math.max(0, (B.amount ?? 0.7) + modV(mods, `obj.${o.id}.bloom`)), spin: ((t * ((ctx && ctx.bpm) || 120)) / 240) * (B.spin ?? 0.25) * Math.PI * 2 };
 }
 // Model importers are only downloaded the first time a model is used.
 let loaders = null;
@@ -335,8 +335,9 @@ export class Objects {
     let show = k.show;
     if (swap && m && m.mode === 'swap') show *= swap.on === o.id ? swap.pop : 0;
     const turn0 = o.turn + k.turn + spinAngle(m, t, ctx.bpm), a = turn0 * D2R, ca = Math.cos(a), sa = Math.sin(a);
-    const ox = o.place === 'on' ? (project.objects.find((x) => x.id === o.on) || o).x : o.x;
-    const oz = o.place === 'on' ? (project.objects.find((x) => x.id === o.on) || o).z : o.z;
+    let ox = o.place === 'on' ? (project.objects.find((x) => x.id === o.on) || o).x : o.x;
+    let oz = o.place === 'on' ? (project.objects.find((x) => x.id === o.on) || o).z : o.z;
+    if (mods) { ox += 1.5 * modV(mods, `obj.${o.id}.x`); oz += 1.5 * modV(mods, `obj.${o.id}.z`); }
     return f.offs.map((q, i) => {
       const r = reaction(m, t - i * (m ? m.ripple : 0), ctx), v = q.s || 1;
       const grow = k.size * r.size, sz = o.size * grow * show * v;
@@ -363,6 +364,7 @@ export class Objects {
       P.forEach((p, i) => { const c = all[i]; if (c) place(c.node, p); });
       const cm = ctx.cm, mc = o.material.color;
       n.col = cm && mc && cm.on('objects') ? cm(mc) : mc; // color motion
+      const hs = modV(mods, `obj.${o.id}.hue`); if (hs && n.col) n.col = hueTurn(n.col, 0.5 * hs);
       const kc = keyChoice(project, o.id, 'surface', t, o.material.preset); // surface keyed at cues
       this.useSurface(o, n, this.presetOf(o, n, kc.v));
       if (n.matPreset === 'image') this.ensureImage(o, n, n.mat);
@@ -371,7 +373,7 @@ export class Objects {
       const S = activeSlice(o), to = kc.to !== undefined && !S ? this.presetOf(o, n, kc.to) : null;
       this.evolve(o, n, all.slice(0, offs.length), to && to !== n.matPreset ? to : null, kc.u, colorMat);
       if (S && !o.hidden) { this.ensurePieces(o, n, all.slice(0, offs.length)); this.placePieces(project, o, n, t, ctx, mods); } else if (n.pieces && n.pieces.length) this.clearPieces(n);
-      const D = activeDeform(o), dv = D ? deformValues(project, o, t, ctx, mods) : null, bv = bloomValues(o, t, ctx);
+      const D = activeDeform(o), dv = D ? deformValues(project, o, t, ctx, mods) : null, bv = bloomValues(o, t, ctx, mods);
       for (const m of this.matsOf(n)) setDeform(m, D, dv, n, bv);
       if (D || bv) for (const m of n.meshes) m.renderOutline = false; // the outline can't follow a deformed shape
       const E = activeEcho(o);
@@ -445,7 +447,7 @@ export class Objects {
         place(u.node, { ...p, sz: p.sz * shrink, y: p.y - n.hy * p.sz * (1 - shrink) });
       });
       const col = loop ? along(loop, (j + 1) / (N + 1) + (E.tint || 0)) : n.col;
-      const dv = D ? deformValues(project, o, tj, ctx, mj) : null, bv = bloomValues(o, tj, ctx);
+      const dv = D ? deformValues(project, o, tj, ctx, mj) : null, bv = bloomValues(o, tj, ctx, mj);
       for (const cm of Ej.mats) {
         if (cm.preset && cm.src === n.mat) { surfaceColors(cm, { ...o.material, color: col || o.material.color }); cm.bumpTexture = n.mat.bumpTexture; }
         if (E.style !== 'solid') cm.alpha = Math.max(0.03, 0.6 * Math.pow(w, 0.5 + 1.5 * (E.fade ?? 0.5)));

@@ -42,19 +42,39 @@ export const modV = (mods, key) => (mods && mods[key] ? mods[key].v : 0);
 // one-sided version (0..2·depth), for things that may only go up, like lift
 export const modUp = (mods, key) => (mods && mods[key] ? mods[key].v + mods[key].d : 0);
 
-// Everything an LFO can move, with how far a full-depth wave takes it.
-export function lfoTargets(project) {
-  const out = [
-    ['cam.roll', 'Camera · roll (±45°)'], ['cam.zoom', 'Camera · zoom'], ['cam.orbit', 'Camera · orbit (±90°)'], ['cam.dist', 'Camera · distance'],
-  ];
-  for (const o of project.objects) {
-    out.push([`obj.${o.id}.turn`, `${o.name} · turn (±180°)`], [`obj.${o.id}.size`, `${o.name} · size`], [`obj.${o.id}.lift`, `${o.name} · lift`]);
-    if ((o.fx || []).some((f) => f.type === 'slice')) out.push([`obj.${o.id}.separate`, `${o.name} · slice separate`], [`obj.${o.id}.focus`, `${o.name} · slice focus (sweeps along)`], [`obj.${o.id}.shift`, `${o.name} · slice shift`]);
-    if ((o.fx || []).some((f) => f.type === 'deform')) out.push([`obj.${o.id}.deform`, `${o.name} · deform amount`]);
+// Which tab an LFO lives in, from its target.
+export function lfoTab(target) {
+  const k = (target || '').split('.')[0];
+  return k === 'obj' ? 'obj' : k === 'em' || k === 'light' ? 'light' : k === 'grade' || k === 'look' ? 'look' : 'cam';
+}
+export const TAB_DEFAULT = { cam: 'cam.roll', look: 'look.hue', light: 'light.key' };
+
+// Everything an LFO can move in one tab, with how far a full-depth wave takes it. For objects,
+// only the one object's own targets (objId).
+export function lfoTargets(project, tab = 'all', objId = null) {
+  const out = [];
+  const want = (t) => tab === 'all' || tab === t;
+  if (want('cam')) out.push(['cam.roll', 'Roll (±45°)'], ['cam.zoom', 'Zoom'], ['cam.orbit', 'Orbit (±90°)'], ['cam.dist', 'Distance'],
+    ['cam.height', 'Height (±30°)'], ['cam.tilt', 'Look up (±20°)'], ['cam.glitch', 'Glitch amount']);
+  if (want('obj')) for (const o of project.objects) {
+    if (objId && o.id !== objId) continue;
+    const pre = objId ? '' : `${o.name} · `, id = o.id;
+    out.push([`obj.${id}.turn`, `${pre}Turn (±180°)`], [`obj.${id}.size`, `${pre}Size`], [`obj.${id}.lift`, `${pre}Lift`],
+      [`obj.${id}.x`, `${pre}Sideways`], [`obj.${id}.z`, `${pre}Forward / back`], [`obj.${id}.hue`, `${pre}Color shift`]);
+    if ((o.fx || []).some((f) => f.type === 'slice')) out.push([`obj.${id}.separate`, `${pre}Slice separate`], [`obj.${id}.focus`, `${pre}Slice focus (sweeps along)`], [`obj.${id}.shift`, `${pre}Slice shift`]);
+    if ((o.fx || []).some((f) => f.type === 'deform')) out.push([`obj.${id}.deform`, `${pre}Deform amount`]);
+    if (o.shape === 'bloom') out.push([`obj.${id}.bloom`, `${pre}Bloom amount`]);
+    if (o.detail && o.detail.kind && o.detail.kind !== 'none') out.push([`obj.${id}.detail`, `${pre}Detail amount`]);
+    if (o.cluster) out.push([`obj.${id}.spacing`, `${pre}Cluster spacing`]);
   }
-  (project.emitters || []).forEach((e, i) => {
-    out.push([`em.${i}.power`, `Emitter ${i + 1} · brightness`], [`em.${i}.angle`, `Emitter ${i + 1} · position (±180°)`]);
-  });
-  out.push(['grade.exposure', 'Grade · exposure'], ['grade.saturation', 'Grade · saturation'], ['grade.warmth', 'Grade · warmth']);
+  if (want('look')) out.push(['look.hue', 'Hue shift (everything)'], ['look.bghue', 'Hue shift (background)'], ['grade.exposure', 'Exposure'], ['grade.saturation', 'Saturation'],
+    ['grade.warmth', 'Warmth'], ['grade.contrast', 'Contrast'], ['grade.vignette', 'Vignette']);
+  if (want('light')) {
+    out.push(['light.key', 'Key light · brightness'], ['light.keyAngle', 'Key light · side (±90°)'], ['light.rim', 'Rim light · brightness']);
+    (project.emitters || []).forEach((e, i) => {
+      out.push([`em.${i}.power`, `Emitter ${i + 1} · brightness`], [`em.${i}.angle`, `Emitter ${i + 1} · position (±180°)`],
+        [`em.${i}.size`, `Emitter ${i + 1} · size`], [`em.${i}.hue`, `Emitter ${i + 1} · color shift`]);
+    });
+  }
   return out;
 }

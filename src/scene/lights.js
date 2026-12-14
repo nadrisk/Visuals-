@@ -97,7 +97,7 @@ export class Lights {
       light.radius = dist * 0.12; // a softbox, not a bulb: broad highlights on shiny surfaces
       light.shadowMinZ = Math.max(0.1, dist - b.R * 2.5); light.shadowMaxZ = dist + b.R * 4;
     };
-    aim(this.key, look.keyAngle, look.keyHeight, mood.key[0], mood.key[1] * bright * dim);
+    aim(this.key, look.keyAngle, look.keyHeight, mood.key[0], mood.key[1] * bright * dim * (look.keyMul ?? 1));
     aim(this.rim, look.keyAngle + 160, 32, mood.rim[0], mood.rim[1] * bright * look.rim * dim);
     const amb = look.ambient ?? 1;
     this.fill.diffuse = Color3.FromHexString(mood.fill[0]); this.fill.intensity = mood.fill[1] * bright * dim * amb;
