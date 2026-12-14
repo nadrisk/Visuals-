@@ -2,7 +2,7 @@
 // need nothing more than changing the data.
 import { defaultArray, defaultMotion } from '../scene/motion.js';
 import { fxFromLegacy, defaultEcho } from '../scene/effects.js';
-import { defaultDeform } from '../scene/deform.js';
+import { defaultDeform, defaultBloom } from '../scene/deform.js';
 import { defaultSlice } from '../scene/slice.js';
 import { upgradeCue } from '../scene/camera.js';
 import { defaultColorMotion } from '../scene/colormotion.js';
@@ -75,7 +75,7 @@ export function selected() {
 }
 
 // ---- defaults ----
-const SHAPE_NAMES = { sphere: 'Sphere', box: 'Cube', torus: 'Torus', knot: 'Knot', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', gem: 'Gem' };
+const SHAPE_NAMES = { sphere: 'Sphere', box: 'Cube', torus: 'Torus', knot: 'Knot', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', gem: 'Gem', bloom: 'Sound bloom' };
 
 export const defaultGrade = () => ({ look: 'none', exposure: 0, contrast: 1, saturation: 0, warmth: 0, vignette: 0.15, grain: 0 });
 
@@ -87,6 +87,7 @@ export function newObject(kind, extra = {}) {
     ...extra,
   };
   if (kind === 'shape') o.name = SHAPE_NAMES[o.shape] || 'Shape';
+  if (o.shape === 'bloom') { o.bloom = { ...defaultBloom(), ...o.bloom }; if (!extra.material) o.material = { preset: 'flesh', color: '#ff8fb0', gloss: 0.6 }; }
   if (kind === 'text') { o.name = 'Text'; o.text = o.text || 'TEXT'; o.font = o.font || 'anton'; o.depth = 0.25; o.spacing = 0.04; }
   if (kind === 'extrude') { o.depth = 0.2; o.material = { preset: 'original', color: '#ffffff', gloss: 0.5 }; }
   if (kind === 'model') o.material = { preset: 'original', color: '#ffffff', gloss: 0.5 };

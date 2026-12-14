@@ -48,3 +48,38 @@ export function fxFromLegacy(o) {
   if (o.array && o.array.kind !== 'none') o.fx.push({ type: 'copies', on: true });
   if (o.motion && (o.motion.mode !== 'none' || o.motion.spin)) o.fx.push({ type: 'motion', on: true });
 }
+
+// Recipes: a few effects set up together as a starting point. A recipe replaces the object's
+// effects (undo brings them back); everything stays editable afterwards.
+export const RECIPES = {
+  explode: {
+    label: 'Exploding stack', desc: 'A stack of copies that blows apart in slices on the kick.', fx: ['copies', 'slice', 'motion'],
+    set: (o) => { Object.assign(o.array, { kind: 'stack', count: 4, spacing: 0.05 }); Object.assign(o.slice, { dir: 'layers', count: 6, style: 'explode', separate: 0.15, burst: 0.9, trigger: 'kick', color: 'palette' }); Object.assign(o.motion, { mode: 'pulse', amount: 0.4 }); },
+  },
+  melt: {
+    label: 'Melting chrome', desc: 'Chrome that slowly sags into a puddle, with a soft ghost trail.', fx: ['deform', 'echo', 'motion'],
+    set: (o) => { Object.assign(o.material, { preset: 'chrome', gloss: 0.95 }); Object.assign(o.deform, { kind: 'melt', amount: 0.65 }); Object.assign(o.echo, { style: 'ghost', count: 3, lag: 0.3 }); Object.assign(o.motion, { mode: 'none', spin: 30 }); },
+  },
+  jelly: {
+    label: 'Jelly bounce', desc: 'See-through jelly that hops and wobbles on every kick.', fx: ['deform', 'motion'],
+    set: (o) => { Object.assign(o.material, { preset: 'jelly' }); Object.assign(o.deform, { kind: 'wobble', amount: 0.9, speed: 1 }); Object.assign(o.motion, { mode: 'hop', trigger: 'kick', amount: 0.6 }); },
+  },
+  ghost: {
+    label: 'Ghost spin', desc: 'Spins with a long fading trail; steps around on the beat.', fx: ['echo', 'motion'],
+    set: (o) => { Object.assign(o.echo, { style: 'ghost', count: 6, lag: 0.12, fade: 0.4 }); Object.assign(o.motion, { mode: 'spin', trigger: 'beat', amount: 0.5, spin: 90 }); },
+  },
+  candy: {
+    label: 'Candy slices', desc: 'Palette-colored slices floating a little apart.', fx: ['slice', 'motion'],
+    set: (o) => { Object.assign(o.slice, { dir: 'layers', count: 10, style: 'spread', color: 'palette', separate: 0.45, float: 0.6 }); Object.assign(o.motion, { mode: 'none', spin: 20 }); },
+  },
+  ring: {
+    label: 'Twisted ring', desc: 'A ring of twisted copies in different sizes, turning slowly.', fx: ['copies', 'deform', 'motion'],
+    set: (o) => { Object.assign(o.array, { kind: 'ring', count: 10, spacing: 0.4, vary: 0.5 }); Object.assign(o.deform, { kind: 'twist', amount: 0.6 }); Object.assign(o.motion, { mode: 'none', spin: 25 }); },
+  },
+};
+export function applyRecipe(o, key) {
+  const r = RECIPES[key]; if (!r) return;
+  for (const f of [...(o.fx || [])]) removeFx(o, f.type);
+  for (const t of r.fx) addFx(o, t);
+  r.set(o);
+}

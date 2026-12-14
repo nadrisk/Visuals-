@@ -5,7 +5,7 @@ import { Objects } from './objects.js';
 import { Lights, MOODS } from './lights.js';
 import { Emitters } from './emitters.js';
 import { evalLight } from './rhythm.js';
-import { audio } from '../core/audio.js';
+import { audio, bandsAt } from '../core/audio.js';
 import { placeCamera, stutterTime } from './camera.js';
 import { lfoMods, modV } from './lfo.js';
 import { duration } from '../core/state.js';
@@ -33,6 +33,7 @@ export class World {
   frame(project, t, aspect) {
     t = stutterTime(project, t); // a cue's frame-rate stutter holds the whole picture
     const s = project.song, actx = { hits: audio.hits, bpm: s ? s.bpm : 120, offset: s ? s.offset : 0 };
+    actx.bands = (tt) => bandsAt(tt, actx.bpm);
     const cm = (actx.cm = colorMapper(project, colorMotionAt(project, t, actx.bpm)));
     const W = project.world, world = cm && cm.on('bg') ? { ...W, bgTop: cm(W.bgTop, 'dark', 0.5), bgBottom: cm(W.bgBottom, 'dark'), floorColor: cm(W.floorColor, 'dark', 0.25) } : W;
     this.stage.syncWorld(world);

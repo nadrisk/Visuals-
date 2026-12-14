@@ -48,6 +48,19 @@ export async function loadSong(blob) {
   audio.curves = { level: normalize(level), bass: normalize(bass), mid: normalize(mid), high: normalize(high), levelRaw, bassRaw };
   return buffer.duration;
 }
+// Bass, mid and high (0..1) around time t, smoothed over a few frames. Without a song, a pulse on
+// the beat stands in so sound-driven things still move.
+export function bandsAt(t, bpm = 120) {
+  const c = audio.curves;
+  if (!c) { const b = (t * bpm) / 60, ph = b - Math.floor(b); return { bass: Math.exp(-ph * 5), mid: 0.35 + 0.25 * Math.sin(b * 0.5), high: Math.exp(-((b * 2) % 1) * 7) * 0.6 }; }
+  const i = Math.round(t * FR), out = {};
+  for (const k of ['bass', 'mid', 'high']) {
+    const a = c[k]; let s = 0, n = 0;
+    for (let j = i - 2; j <= i + 1; j++) if (j >= 0 && j < a.length) { s += a[j]; n++; }
+    out[k] = n ? s / n : 0;
+  }
+  return out;
+}
 export function clearSong() { stop(); audio.buffer = null; audio.curves = null; audio.hits = null; }
 
 // ---- Tempo + first beat (autocorrelation of a smoothed onset curve, checked over 1/2/4/8 beats) ----

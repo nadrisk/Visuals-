@@ -19,13 +19,13 @@ import { FONTS } from '../scene/extrude.js';
 import { RESOLUTIONS, FPS, exportRange } from '../export/exporter.js';
 import { ASPECTS } from '../scene/world.js';
 import { ARRAYS, MAX_COPIES, REACTIONS, REACTION_HINT, keyValue, keyChoice, isKeyed } from '../scene/motion.js';
-import { EFFECTS, addFx, removeFx, fxOn } from '../scene/effects.js';
+import { EFFECTS, RECIPES, applyRecipe, addFx, removeFx, fxOn } from '../scene/effects.js';
 import { DEFORMS, DEFORM_HINT, deformRange } from '../scene/deform.js';
 import { ARRANGE, arrange } from '../scene/arrange.js';
 import { SHAPES, RATES, MAX_LFOS, newLfo, wave, lfoTargets } from '../scene/lfo.js';
 
 const KIND_ICON = { shape: '◆', model: '▲', text: 'T', extrude: '▣' };
-const SHAPE_TILES = [['sphere', '●'], ['box', '■'], ['torus', '◎'], ['knot', '∞'], ['cylinder', '▮'], ['cone', '▲'], ['capsule', '⬮'], ['gem', '◆']];
+const SHAPE_TILES = [['sphere', '●'], ['box', '■'], ['torus', '◎'], ['knot', '∞'], ['cylinder', '▮'], ['cone', '▲'], ['capsule', '⬮'], ['gem', '◆'], ['bloom', '✿']];
 export const fmtTime = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 export const fmtDur = (s) => (s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
 const label = (list, v) => (list.find(([k]) => k === v) || [, ''])[1];
@@ -82,6 +82,14 @@ export function objectsPanel(ctx) {
   if (o.kind === 'extrude') out.push(fold('extrude', 'Extrusion', true, null,
     seg('Depth', [[0.05, 'Thin'], [0.2, 'Medium'], [0.5, 'Deep']], () => o.depth, (v) => { o.depth = v; })));
 
+  if (o.kind === 'shape' && o.shape === 'bloom') {
+    const B = o.bloom;
+    out.push(fold('bloom', 'Bloom', true, `${B.petals} petals`,
+      slider('Amount', () => B.amount, (v) => { B.amount = v; }, { min: 0, max: 1.5, step: 0.01 }),
+      slider('Petals', () => B.petals, (v) => { B.petals = Math.round(v); }, { min: 2, max: 12, step: 1 }),
+      slider('Spin', () => B.spin, (v) => { B.spin = v; }, { min: -1, max: 1, step: 0.01, unit: ' turn/bar' }),
+      hint(audio.curves ? 'Petals swell with the bass, spikes grow with the highs.' : 'Moves with the beat now; add a song (♪) and it follows the music.')));
+  }
   // surface lives with the object it belongs to
   const M = o.material, D = M.detail, orig = M.preset === 'original';
   const opts = Object.entries(SURFACES).filter(([, s]) => !s.models || o.kind === 'model' || o.kind === 'extrude');
@@ -246,6 +254,10 @@ function effectSheet(ctx, o, sep) {
     free.length ? el('div', { class: 'fxlist' }, ...free.map(([k, e]) =>
       el('button', { class: 'fxitem', onclick: () => { setFold('fx:' + k, true); ctx.closeOverlay(); commit(() => { addFx(o, k); sep(); }); } },
         el('b', {}, e.icon), el('span', {}, e.label), el('small', {}, e.desc)))) : hint('Every effect is already on this object.'),
+    el('h4', {}, 'Recipes'), hint('A recipe replaces this object’s effects (undo brings them back).'),
+    el('div', { class: 'recipes' }, ...Object.entries(RECIPES).map(([k, r]) =>
+      el('button', { class: 'recipe', title: r.desc, onclick: () => { for (const t of r.fx) setFold('fx:' + t, true); ctx.closeOverlay(); commit(() => { applyRecipe(o, k); sep(); }); } },
+        el('b', {}, r.label), el('small', {}, r.desc)))),
     btns(button('Close', ctx.closeOverlay))), true);
 }
 

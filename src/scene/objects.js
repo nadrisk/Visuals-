@@ -24,10 +24,17 @@ function place(node, p) {
   node.setEnabled(p.sz > 1e-3); if (!(p.sz > 1e-3)) return;
   node.scaling.setAll(p.sz); node.rotation.set(0, p.ry, 0); node.position.set(p.x, p.y, p.z);
 }
-function setDeform(m, D, dv, n) {
-  if (!dv) { if (m.deform) m.deform.on = false; return; }
-  const P = deformOf(m), a = (D.angle || 0) * D2R;
-  P.on = true; P.h = [n.hx, n.hy, n.hz]; P.p = [dv.kind, dv.amount, dv.phase, 0]; P.dir = [Math.cos(a), Math.sin(a)];
+function setDeform(m, D, dv, n, bv = null) {
+  if (!dv && !bv) { if (m.deform) m.deform.on = false; return; }
+  const P = deformOf(m), a = ((D && D.angle) || 0) * D2R;
+  P.on = true; P.h = [n.hx, n.hy, n.hz]; P.p = dv ? [dv.kind, dv.amount, dv.phase, 0] : [9, 0, 0, 0]; P.dir = [Math.cos(a), Math.sin(a)];
+  P.a = bv ? [bv.bass, bv.mid, bv.high, bv.petals] : [0, 0, 0, 6]; P.b = bv ? [bv.amount, bv.spin, 0, 0] : [0, 0, 0, 0];
+}
+// Sound bloom: petals swell with the bass, ripples with the mids, spikes with the highs.
+function bloomValues(o, t, ctx) {
+  if (o.kind !== 'shape' || o.shape !== 'bloom') return null;
+  const B = o.bloom || {}, s = ctx && ctx.bands ? ctx.bands(t) : { bass: 0.5, mid: 0.3, high: 0.2 };
+  return { ...s, petals: Math.round(B.petals ?? 6), amount: B.amount ?? 0.7, spin: ((t * ((ctx && ctx.bpm) || 120)) / 240) * (B.spin ?? 0.25) * Math.PI * 2 };
 }
 // Model importers are only downloaded the first time a model is used.
 let loaders = null;
@@ -50,7 +57,7 @@ function ensureUVs(mesh, s) {
   }
   mesh.setVerticesData(VertexBuffer.UVKind, uv, false);
 }
-export const SHAPES = ['sphere', 'box', 'torus', 'knot', 'cylinder', 'cone', 'capsule', 'gem'];
+export const SHAPES = ['sphere', 'box', 'torus', 'knot', 'cylinder', 'cone', 'capsule', 'gem', 'bloom'];
 
 // OBJ / STL bring "standard" materials; convert so they respond to light like everything else.
 function toPBR(mat, scene) {
@@ -78,6 +85,7 @@ function shapeMesh(shape, scene) {
     case 'cone': return M.CreateCylinder('m', { height: 1, diameterTop: 0, diameterBottom: 0.85, tessellation: 64, subdivisions: 24 }, scene);
     case 'capsule': return M.CreateCapsule('m', { height: 1, radius: 0.27, tessellation: 32, capSubdivisions: 12 }, scene);
     case 'gem': { const m = M.CreateIcoSphere('m', { radius: 0.6, subdivisions: 1, flat: true }, scene); m.increaseVertices(6); return m; }
+    case 'bloom': return M.CreateIcoSphere('m', { radius: 0.5, subdivisions: 24 }, scene);
     default: return M.CreateSphere('m', { diameter: 1, segments: 64 }, scene);
   }
 }
@@ -363,9 +371,9 @@ export class Objects {
       const S = activeSlice(o), to = kc.to !== undefined && !S ? this.presetOf(o, n, kc.to) : null;
       this.evolve(o, n, all.slice(0, offs.length), to && to !== n.matPreset ? to : null, kc.u, colorMat);
       if (S && !o.hidden) { this.ensurePieces(o, n, all.slice(0, offs.length)); this.placePieces(project, o, n, t, ctx, mods); } else if (n.pieces && n.pieces.length) this.clearPieces(n);
-      const D = activeDeform(o), dv = D ? deformValues(project, o, t, ctx, mods) : null;
-      for (const m of this.matsOf(n)) setDeform(m, D, dv, n);
-      if (D) for (const m of n.meshes) m.renderOutline = false; // the outline can't follow a deformed shape
+      const D = activeDeform(o), dv = D ? deformValues(project, o, t, ctx, mods) : null, bv = bloomValues(o, t, ctx);
+      for (const m of this.matsOf(n)) setDeform(m, D, dv, n, bv);
+      if (D || bv) for (const m of n.meshes) m.renderOutline = false; // the outline can't follow a deformed shape
       const E = activeEcho(o);
       if (E) { this.ensureEchoes(o, n, E, offs.length); this.placeEchoes(project, o, n, E, f, t, ctx, mods); } else if (n.echoes && n.echoes.length) this.clearEchoes(n);
     }
@@ -437,11 +445,11 @@ export class Objects {
         place(u.node, { ...p, sz: p.sz * shrink, y: p.y - n.hy * p.sz * (1 - shrink) });
       });
       const col = loop ? along(loop, (j + 1) / (N + 1) + (E.tint || 0)) : n.col;
-      const dv = D ? deformValues(project, o, tj, ctx, mj) : null;
+      const dv = D ? deformValues(project, o, tj, ctx, mj) : null, bv = bloomValues(o, tj, ctx);
       for (const cm of Ej.mats) {
         if (cm.preset && cm.src === n.mat) { surfaceColors(cm, { ...o.material, color: col || o.material.color }); cm.bumpTexture = n.mat.bumpTexture; }
         if (E.style !== 'solid') cm.alpha = Math.max(0.03, 0.6 * Math.pow(w, 0.5 + 1.5 * (E.fade ?? 0.5)));
-        setDeform(cm, D, dv, n);
+        setDeform(cm, D, dv, n, bv);
       }
     });
   }
