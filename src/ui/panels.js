@@ -1,6 +1,6 @@
 // The five tabs: Objects, Look, Light, Camera, Export, plus the Song sheet.
 // Main controls stay open; settings used less often fold away (and the app remembers what you open).
-import { el, row, hint, section, button, slider, seg, tiles, color, toggle, select, textInput, dial, fileButton, fold, more, choice } from './dom.js';
+import { el, row, hint, section, button, slider, seg, tiles, color, toggle, select, textInput, dial, fileButton, fold, more, choice, fxCard, keyButton, setFold } from './dom.js';
 import { floorPad } from './floorpad.js';
 import { state, commit, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
 import { RHYTHMS, RHYTHM_HINT, TRIGGERS, EVENT_TYPES, POSITIONS } from '../scene/rhythm.js';
@@ -16,7 +16,8 @@ import { MOODS } from '../scene/lights.js';
 import { FONTS } from '../scene/extrude.js';
 import { RESOLUTIONS, FPS, exportRange } from '../export/exporter.js';
 import { ASPECTS } from '../scene/world.js';
-import { ARRAYS, MAX_COPIES, REACTIONS, REACTION_HINT, keyState } from '../scene/motion.js';
+import { ARRAYS, MAX_COPIES, REACTIONS, REACTION_HINT, keyValue, isKeyed } from '../scene/motion.js';
+import { EFFECTS, addFx, removeFx, fxOn } from '../scene/effects.js';
 import { ARRANGE, arrange } from '../scene/arrange.js';
 import { SHAPES, RATES, MAX_LFOS, newLfo, wave, lfoTargets } from '../scene/lfo.js';
 
@@ -43,15 +44,19 @@ export function objectsPanel(ctx) {
     el('div', { class: 'chips' }, ...ARRANGE.map(([k, l]) => el('button', { class: 'chip2', onclick: () => commit((q) => arrange(q, objs, k)) }, l)))) : null;
   if (!o) { out.push(hint('Tap an object in the viewer or the list to edit it.'), arrangeAll); return out; }
 
-  // name + duplicate / delete in one line
+  // name + duplicate / delete in one line, then what is keyed at the current cue
   const name = el('input', { value: o.name });
   name.addEventListener('change', () => commit(() => { o.name = name.value || o.name; }));
   out.push(el('div', { class: 'objhead' }, name,
     button('⧉', () => ctx.duplicate(), ''), button('🗑', () => ctx.remove(), 'danger')));
+  const c = activeCue(), kHere = c && c.objs && c.objs[o.id] ? Object.keys(c.objs[o.id]).length : 0;
+  if (kHere) out.push(el('div', { class: 'keyed' }, `◆ ${kHere} keyed at cue ${c.name}`,
+    button('Clear', () => commit(() => { delete c.objs[o.id]; }))));
 
   const sep = () => separate(state.project, objs, o.id);
   const sitsOn = (x, id, d = 0) => d < 8 && x.place === 'on' && (x.on === id || sitsOn(p.objects.find((y) => y.id === x.on) || {}, id, d + 1));
   const bases = p.objects.filter((x) => x.id !== o.id && !sitsOn(x, o.id));
+  const K = (key, build) => keyCtl(ctx, o, key, PKEYS[key], build);
   out.push(fold('place', 'Placement', true, null,
     seg(null, [['ground', 'Ground'], ['float', 'Float'], ...(bases.length ? [['on', 'On top']] : [])], () => o.place, (v) => {
       if (v === 'on' && !bases.some((x) => x.id === o.on)) o.on = bases[0].id;
@@ -59,9 +64,13 @@ export function objectsPanel(ctx) {
     o.place === 'on' ? select('On', bases.map((x) => [x.id, x.name]), () => o.on, (v) => { o.on = v; sep(); }) : null,
     o.place === 'on' ? null : floorPad(ctx),
     o.place === 'float' ? slider('Height', () => o.height, (v) => { o.height = v; sep(); }, { min: MIN_FLOAT, max: 3, step: 0.01 }) : null,
-    slider('Size', () => o.size, (v) => { o.size = v; sep(); }, { min: 0.2, max: 4, step: 0.01 }),
-    dial('Turn', () => o.turn, (v) => { o.turn = v; }, { snap: () => !ctx.ui.freeTurn }),
-    more('place', row('', el('label', { class: 'mini' }, el('input', { type: 'checkbox', checked: !!ctx.ui.freeTurn, onchange: (e) => { ctx.ui.freeTurn = e.target.checked; } }), ' Free turn (no 15° snap)')))));
+    K('size', (get, set) => slider('Size', get, (v) => { set(v); sep(); }, { min: 0.2, max: 4, step: 0.01 })),
+    K('turn', (get, set) => dial('Turn', get, set, { snap: () => !ctx.ui.freeTurn })),
+    more('place',
+      K('lift', (get, set) => slider('Lift', get, set, { min: 0, max: 3, step: 0.01 })),
+      K('show', (get, set) => toggle('Visible', () => get() > 0.5, (v) => set(v ? 1 : 0))),
+      row('', el('label', { class: 'mini' }, el('input', { type: 'checkbox', checked: !!ctx.ui.freeTurn, onchange: (e) => { ctx.ui.freeTurn = e.target.checked; } }), ' Free turn (no 15° snap)')),
+      c ? hint('◆ keys a value at the current cue; the object travels to it the way the camera arrives.') : null)));
 
   if (o.kind === 'text') out.push(fold('text', 'Text', true, null,
     textInput('Text', () => o.text, (v) => { o.text = v || ' '; }, { multiline: true }),
@@ -82,44 +91,78 @@ export function objectsPanel(ctx) {
       D.kind === 'none' ? null : slider('Scale', () => D.scale, (v) => { D.scale = v; }, { min: 0.5, max: 16, step: 0.1 }),
       D.kind === 'none' ? null : slider('Strength', () => D.strength, (v) => { D.strength = v; }, { min: 0, max: 1.5, step: 0.01 }))));
 
-  out.push(...motionSections(ctx, o, sep), arrangeAll);
+  out.push(el('div', { class: 'fxlabel' }, 'Effects'));
+  for (const f of o.fx) out.push(effectCard(o, f, sep));
+  out.push(btns(button('＋ Effect', () => effectSheet(ctx, o, sep))), arrangeAll);
   return out;
 }
 
-// Copies, beat motion and cue keys for one object.
-function motionSections(ctx, o, sep) {
-  const p = state.project, A = o.array, M = o.motion, out = [];
-  out.push(fold('copies', 'Copies', false, A.kind === 'none' ? '' : `${label(ARRAYS, A.kind)} × ${A.count}`,
-    el('div', { class: 'chips' }, ...ARRAYS.map(([k, l]) =>
-      el('button', { class: 'chip2' + (A.kind === k ? ' on' : ''), onclick: () => commit(() => { if (k === 'stack' && A.kind !== 'stack') A.spacing = 0; else if (A.kind === 'stack' && k !== 'stack') A.spacing = 0.3; A.kind = k; if (k !== 'none') A.count = Math.min(A.count, MAX_COPIES[k]); sep(); }) }, l))),
-    A.kind === 'none' ? null : slider('Count', () => A.count, (v) => { A.count = Math.round(v); sep(); }, { min: 2, max: MAX_COPIES[A.kind], step: 1 }),
-    A.kind === 'none' ? null : slider('Spacing', () => A.spacing, (v) => { A.spacing = v; sep(); }, { min: 0, max: 3, step: 0.01 }),
-    A.kind === 'none' ? null : slider('Twist', () => A.twist, (v) => { A.twist = v; }, { min: -90, max: 90, step: 1, unit: '°' }),
-    A.kind === 'ring' ? seg('Facing', [['around', 'Around'], ['same', 'Same way']], () => A.face, (v) => { A.face = v; }) : null,
-    A.kind === 'scatter' ? btns(button('🎲 Shuffle', () => commit(() => { A.seed = (A.seed % 9973) + 1; sep(); }))) : null));
+// ---- the ◆ stopwatch ----
+const activeCue = () => sortedCues(state.project).filter((q) => q.t <= state.t + 1e-3).pop() || null;
+// Placement values that can be keyed. Keys hold the change from the object's own value.
+const PKEYS = {
+  size: { base: (o) => o.size, setBase: (o, v) => { o.size = v; }, toKey: (o, v) => v / o.size, fromKey: (o, k) => o.size * k, neutral: () => 1 },
+  turn: { base: (o) => o.turn, setBase: (o, v) => { o.turn = v; }, toKey: (o, v) => v - o.turn, fromKey: (o, k) => o.turn + k, neutral: () => 0 },
+  lift: { base: (o) => o.lift || 0, setBase: (o, v) => { o.lift = v; }, toKey: (o, v) => v - (o.lift || 0), fromKey: (o, k) => (o.lift || 0) + k, neutral: () => 0 },
+  show: { base: () => 1, setBase: () => {}, toKey: (o, v) => v, fromKey: (o, k) => k, neutral: () => 1 },
+};
+// A control with a ◆. With keys on this value, editing it keys the current cue (like After Effects).
+function keyCtl(ctx, o, key, def, build) {
+  const P = state.project, c = activeCue(), anim = isKeyed(P, o.id, key);
+  const here = !!(c && c.objs && c.objs[o.id] && key in c.objs[o.id]);
+  const put = (v) => { c.objs = c.objs || {}; c.objs[o.id] = { ...c.objs[o.id], [key]: v }; };
+  const get = () => (anim && c ? def.fromKey(o, keyValue(P, o.id, key, c.t, def.neutral(o))) : def.base(o));
+  const set = (v) => {
+    if (anim && c) { if (Math.abs(state.t - c.t) > 1e-3) ctx.setTime(c.t); put(def.toKey(o, v)); } else def.setBase(o, v);
+  };
+  const r = build(get, set);
+  if (!c) return r;
+  return keyButton(r, here ? 'here' : anim ? 'other' : null, () => {
+    const v = get();
+    commit(() => {
+      if (here) { delete c.objs[o.id][key]; if (!Object.keys(c.objs[o.id]).length) delete c.objs[o.id]; } else put(def.toKey(o, v));
+    });
+    ctx.setTime(c.t);
+  });
+}
 
-  out.push(fold('motion', 'Motion', false, [M.mode !== 'none' ? label(REACTIONS, M.mode) : '', M.spin ? 'spin' : ''].filter(Boolean).join(' + '),
-    slider('Spin', () => M.spin, (v) => { M.spin = v; }, { min: -180, max: 180, step: 1, unit: '°/bar' }),
-    el('div', { class: 'chips' }, ...REACTIONS.map(([k, l]) =>
-      el('button', { class: 'chip2' + (M.mode === k ? ' on' : ''), onclick: () => commit(() => { M.mode = k; }) }, l))),
-    M.mode === 'none' ? null : hint(REACTION_HINT[M.mode]),
-    M.mode === 'none' ? null : seg('On', TRIGGERS, () => M.trigger, (v) => { M.trigger = v; }),
-    M.mode === 'none' || M.mode === 'swap' ? null : slider('Amount', () => M.amount, (v) => { M.amount = v; }, { min: 0, max: 1.5, step: 0.01 }),
-    M.mode === 'none' || M.mode === 'swap' || A.kind === 'none' ? null : slider('Ripple', () => M.ripple, (v) => { M.ripple = v; }, { min: 0, max: 0.25, step: 0.005, unit: ' s' })));
+// ---- effects stack ----
+function effectCard(o, f, sep) {
+  const on = (v) => { f.on = v; sep(); }, rm = () => { removeFx(o, f.type); sep(); };
+  if (f.type === 'copies') {
+    const A = o.array;
+    return fxCard('fx:copies', 'Copies', `${label(ARRAYS, A.kind)} × ${A.count}`, f.on, on, rm,
+      choice(null, ARRAYS.filter(([k]) => k !== 'none'), () => A.kind, (k) => {
+        if (k === 'stack' && A.kind !== 'stack') A.spacing = 0; else if (A.kind === 'stack' && k !== 'stack') A.spacing = 0.3;
+        A.kind = k; A.count = Math.min(A.count, MAX_COPIES[k]); sep(); }),
+      slider('Count', () => A.count, (v) => { A.count = Math.round(v); sep(); }, { min: 2, max: MAX_COPIES[A.kind] || 24, step: 1 }),
+      slider('Spacing', () => A.spacing, (v) => { A.spacing = v; sep(); }, { min: 0, max: 3, step: 0.01 }),
+      A.kind === 'scatter' ? btns(button('🎲 Shuffle', () => commit(() => { A.seed = (A.seed % 9973) + 1; sep(); }))) : null,
+      more('copies',
+        slider('Twist', () => A.twist, (v) => { A.twist = v; }, { min: -90, max: 90, step: 1, unit: '°' }),
+        A.kind === 'ring' ? seg('Facing', [['around', 'Around'], ['same', 'Same way']], () => A.face, (v) => { A.face = v; }) : null));
+  }
+  if (f.type === 'motion') {
+    const M = o.motion, act = M.mode !== 'none' && M.mode !== 'swap';
+    return fxCard('fx:motion', 'Beat motion', [M.mode !== 'none' ? label(REACTIONS, M.mode) : '', M.spin ? 'spin' : ''].filter(Boolean).join(' + '), f.on, on, rm,
+      choice(null, REACTIONS, () => M.mode, (k) => { M.mode = k; }),
+      M.mode === 'none' ? null : hint(REACTION_HINT[M.mode]),
+      M.mode === 'none' ? null : seg('On', TRIGGERS, () => M.trigger, (v) => { M.trigger = v; }),
+      act ? slider('Amount', () => M.amount, (v) => { M.amount = v; }, { min: 0, max: 1.5, step: 0.01 }) : null,
+      slider('Spin', () => M.spin, (v) => { M.spin = v; }, { min: -180, max: 180, step: 1, unit: '°/bar' }),
+      act && fxOn(o, 'copies') ? more('motion', slider('Ripple', () => M.ripple, (v) => { M.ripple = v; }, { min: 0, max: 0.25, step: 0.005, unit: ' s' })) : null);
+  }
+  return null;
+}
 
-  const cues = sortedCues(p), c = cues.filter((q) => q.t <= state.t + 1e-3).pop();
-  if (!c) return out;
-  const cur = () => (c.objs && c.objs[o.id]) || keyState(p, o.id, c.t);
-  const setK = (k) => (v) => { if (Math.abs(state.t - c.t) > 1e-3) ctx.setTime(c.t); c.objs = c.objs || {}; c.objs[o.id] = { ...cur(), [k]: v }; };
-  const keyed = !!(c.objs && c.objs[o.id]);
-  out.push(fold('atcue', `At cue ${c.name}`, false, keyed ? '◆ keyed' : '',
-    slider('Size ×', () => cur().size, setK('size'), { min: 0.2, max: 3, step: 0.01 }),
-    slider('Turn +', () => cur().turn, setK('turn'), { min: -360, max: 360, step: 1, unit: '°' }),
-    slider('Lift', () => cur().lift, setK('lift'), { min: 0, max: 3, step: 0.01 }),
-    toggle('Visible', () => cur().show > 0.5, (v) => setK('show')(v ? 1 : 0)),
-    keyed ? btns(button('Clear this cue', () => commit(() => { delete c.objs[o.id]; }))) : null,
-    hint('The object changes to this at the cue, arriving the same way the camera does.')));
-  return out;
+function effectSheet(ctx, o, sep) {
+  const free = Object.entries(EFFECTS).filter(([k]) => !(o.fx || []).some((f) => f.type === k));
+  ctx.openOverlay(el('div', { class: 'sheet' },
+    el('h3', {}, 'Add effect'),
+    free.length ? el('div', { class: 'fxlist' }, ...free.map(([k, e]) =>
+      el('button', { class: 'fxitem', onclick: () => { setFold('fx:' + k, true); ctx.closeOverlay(); commit(() => { addFx(o, k); sep(); }); } },
+        el('b', {}, e.icon), el('span', {}, e.label), el('small', {}, e.desc)))) : hint('Every effect is already on this object.'),
+    btns(button('Close', ctx.closeOverlay))), true);
 }
 
 function addSheet(ctx) {

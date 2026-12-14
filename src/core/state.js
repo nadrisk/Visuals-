@@ -1,6 +1,7 @@
 // Project data, undo / redo and autosave. The 3D world reads this every frame, so most edits
 // need nothing more than changing the data.
 import { defaultArray, defaultMotion } from '../scene/motion.js';
+import { fxFromLegacy } from '../scene/effects.js';
 import { upgradeCue } from '../scene/camera.js';
 import { SETUPS, RIG_TO_SETUP, newEmitter } from '../scene/emitters.js';
 import { MOODS } from '../scene/lights.js';
@@ -89,6 +90,7 @@ export function newObject(kind, extra = {}) {
   o.material.detail = { kind: 'none', scale: 4, strength: 0.6, ...o.material.detail };
   o.array = { ...defaultArray(), ...o.array };
   o.motion = { ...defaultMotion(), ...o.motion };
+  o.lift = o.lift || 0; o.fx = o.fx || [];
   return o;
 }
 
@@ -140,7 +142,7 @@ export function upgrade(p) {
   for (const e of p.emitters) e.glow = e.glow || 'soft';
   for (const o of p.objects) { if (o.place === 'plinth') o.place = 'ground'; delete o.plinth; }
   delete p.world.plinthColor;
-  for (const o of p.objects) { o.array = { ...defaultArray(), ...o.array }; o.motion = { ...defaultMotion(), ...o.motion }; }
+  for (const o of p.objects) { o.array = { ...defaultArray(), ...o.array }; o.motion = { ...defaultMotion(), ...o.motion }; o.lift = o.lift || 0; fxFromLegacy(o); }
   for (const o of p.objects) if (o.material) o.material.detail = { kind: 'none', scale: 4, strength: 0.6, ...o.material.detail };
   return p;
 }

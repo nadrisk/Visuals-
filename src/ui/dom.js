@@ -159,3 +159,25 @@ export function choice(label, options, get, set) {
     el('button', { class: 'chip2' + (get() === val ? ' on' : ''), onclick: () => commit(() => set(val)) }, text)));
   return label ? el('div', { class: 'crow' }, el('label', {}, label), wrap) : wrap;
 }
+
+export const setFold = (key, open) => { folds[key] = open; saveFolds(); };
+
+// One card in an object's effects stack: folds like a section, with on/off (◉) and remove (✕).
+export function fxCard(key, title, note, on, setOn, remove, ...kids) {
+  const open = isOpen(key, true);
+  const body = el('div', { class: 'fold-body' }, ...kids);
+  const head = el('h4', { class: 'fold-head' }, el('i', {}, '▸'), title, note ? el('small', {}, note) : el('small', {}),
+    el('button', { class: 'fx-on' + (on ? ' on' : ''), title: on ? 'Turn off (keeps the settings)' : 'Turn on', onclick: (e) => { e.stopPropagation(); commit(() => setOn(!on)); } }, on ? '◉' : '○'),
+    el('button', { class: 'fx-x', title: 'Remove effect', onclick: (e) => { e.stopPropagation(); commit(remove); } }, '✕'));
+  const sec = el('section', { class: 'sec fold fx' + (open ? ' open' : '') + (on ? '' : ' off') }, head, body);
+  head.addEventListener('click', () => { const o = !sec.classList.contains('open'); sec.classList.toggle('open', o); folds[key] = o; saveFolds(); });
+  return sec;
+}
+
+// After Effects-style stopwatch: a small ◆ beside a control. Filled = keyed at this cue.
+export function keyButton(rowEl, state, onclick) {
+  const b = el('button', { class: 'keybtn' + (state === 'here' ? ' here' : state === 'other' ? ' other' : ''), title: state === 'here' ? 'Remove the key at this cue' : 'Key this value at the current cue', onclick }, state === 'here' ? '◆' : '◇');
+  rowEl.querySelector('.ctl').append(b);
+  if (state) rowEl.classList.add('animated');
+  return rowEl;
+}

@@ -39,25 +39,32 @@ export function arrayOffsets(A, r1, h) {
   return out;
 }
 
-// ---- cue keys: per-object states stored on cues, reached by each cue's "arrive by" ----
+// ---- cue keys: values stored on cues, reached the way each cue "arrives" (glide, cut, push) ----
+// Keys are per value, so one cue can key just the size and another just the turn. Placement keys
+// are relative to the object's own value (size ×, turn +, lift +, show); effect keys are absolute.
 export const NEUTRAL = { size: 1, turn: 0, lift: 0, show: 1 };
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
-const lerp = (a, b, e) => ({ size: a.size + (b.size - a.size) * e, turn: a.turn + (b.turn - a.turn) * e, lift: a.lift + (b.lift - a.lift) * e, show: a.show + (b.show - a.show) * e });
 
-export function keyState(project, id, t) {
-  const cues = sortedCues(project);
-  let val = NEUTRAL;
+// Value of one keyed setting at time t; `base` before the first key.
+export function keyValue(project, id, p, t, base, cues = sortedCues(project)) {
+  let val = base;
   for (let j = 0; j < cues.length; j++) {
     const K = cues[j], k = K.objs && K.objs[id];
-    if (!k) continue;
-    if (t >= K.t) { val = { ...NEUTRAL, ...k }; continue; }
+    if (!k || !(p in k)) continue;
+    if (t >= K.t) { val = k[p]; continue; }
     const tp = j > 0 ? cues[j - 1].t : 0, span = K.t - tp;
-    if (t < tp || span <= 0 || K.transition === 'cut') return val;
-    const u = (t - tp) / span;
-    const e = K.transition === 'push' ? smooth((u - 0.7) / 0.3) : smooth(u);
-    return lerp(val, { ...NEUTRAL, ...k }, e);
+    if (t < tp || span <= 0 || K.trans === 'cut') return val;
+    const u = (t - tp) / span, e = K.trans === 'push' ? smooth((u - 0.7) / 0.3) : smooth(u);
+    return val + (k[p] - val) * e;
   }
   return val;
+}
+export const isKeyed = (project, id, p) => project.cues.some((c) => c.objs && c.objs[id] && p in c.objs[id]);
+
+export function keyState(project, id, t) {
+  const cues = sortedCues(project), out = {};
+  for (const p in NEUTRAL) out[p] = keyValue(project, id, p, t, NEUTRAL[p], cues);
+  return out;
 }
 
 // ---- beat reactions ----
@@ -85,7 +92,7 @@ export function reaction(m, t, ctx) {
 
 // Swap group: which object is on, and how far its pop-in has got.
 export function swapState(project, t, ctx) {
-  const S = project.objects.filter((o) => !o.hidden && o.motion && o.motion.mode === 'swap');
+  const S = project.objects.filter((o) => !o.hidden && o.motion && o.motion.mode === 'swap' && (o.fx || []).some((f) => f.type === 'motion' && f.on));
   if (S.length < 2) return null;
   const h = trig(ctx, S[0].motion.trigger, t, false);
   if (h.dt > 1e8) return { on: S[0].id, pop: 1 };

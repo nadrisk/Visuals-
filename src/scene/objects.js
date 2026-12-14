@@ -10,6 +10,7 @@ import { makeMaterial, applySurface } from './materials.js';
 import { assetGet } from '../core/store.js';
 import { arrayOffsets, keyState, reaction, swapState, spinAngle } from './motion.js';
 import { modV, modUp } from './lfo.js';
+import { activeArray, activeMotion } from './effects.js';
 
 const D2R = Math.PI / 180;
 // Model importers are only downloaded the first time a model is used.
@@ -173,7 +174,7 @@ export class Objects {
     const r1 = Math.hypot(hx, hz) * s, h = hy * 2 * s;
     const base = this.baseOf(o, depth);
     let r = r1, top = h;
-    const offs = arrayOffsets(o.array, r1, h);
+    const offs = arrayOffsets(activeArray(o), r1, h);
     if (offs.length > 1) for (const q of offs) { r = Math.max(r, Math.hypot(q.x, q.z) + r1); top = Math.max(top, q.y + h); }
     return { r, r1, offs, y0: o.place === 'float' || o.place === 'on' ? base : 0, y1: base + top, hy: hy * s, base };
   }
@@ -234,7 +235,8 @@ export class Objects {
       this.ensureCopies(n, offs.length);
       const all = [{ node: n.root }, ...n.copies];
       if (o.hidden) { for (const c of all) c.node.setEnabled(false); continue; }
-      const k = { ...keyState(project, o.id, t) }, m = o.motion;
+      const k = keyState(project, o.id, t), m = activeMotion(o);
+      k.lift += o.lift || 0;
       if (mods) { // LFOs on this object
         k.turn += 180 * modV(mods, `obj.${o.id}.turn`); k.size *= Math.max(0.05, 1 + 0.5 * modV(mods, `obj.${o.id}.size`)); k.lift += 0.5 * modUp(mods, `obj.${o.id}.lift`);
       }
