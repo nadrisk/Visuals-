@@ -2,7 +2,7 @@
 // Main controls stay open; settings used less often fold away (and the app remembers what you open).
 import { el, row, hint, section, button, slider, seg, tiles, color, toggle, select, textInput, dial, fileButton, fold, more, choice, fxCard, keyButton, setFold } from './dom.js';
 import { floorPad } from './floorpad.js';
-import { state, commit, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
+import { state, commit, live, settle, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
 import { RHYTHMS, RHYTHM_HINT, TRIGGERS, EVENT_TYPES, POSITIONS } from '../scene/rhythm.js';
 import { SETUPS, PLACES, PATHS, PATH_HINT, GLOWS as EMIT_GLOWS, MAX_EMITTERS, newEmitter } from '../scene/emitters.js';
 import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX, GLITCHES, GLITCH_HINT, LAYERS, LAYER_HINT, MOSH_DIRS, MOSH_BLOCKS, MOSH_RESETS, KSPINS, SYNCED, CYCLES, CYCLE_HINT, DIRS, VSTYLES } from '../scene/camera.js';
@@ -13,7 +13,7 @@ import { SLICE_DIRS, SLICE_COLORS, SLICE_STYLES, MAX_PIECES, PIECE_BUDGET, focus
 import { SURFACES, SURFACE_GROUPS, GLOWS, DETAILS, DETAIL_HINT, DETAIL_KIND } from '../scene/materials.js';
 import { PALETTE_GROUPS, myPalettes, addMyPalette, removeMyPalette, findPalette, paletteFromImage, applyPalette, swatchCSS } from '../scene/palette.js';
 import { CM_MODES, CM_BARS, CM_PARTS, isLookKeyed, lookValue } from '../scene/colormotion.js';
-import { GRADES } from '../scene/stage.js';
+import { GRADES, PAINTED } from '../scene/stage.js';
 import { MOODS } from '../scene/lights.js';
 import { FONTS } from '../scene/extrude.js';
 import { RESOLUTIONS, FPS, exportRange } from '../export/exporter.js';
@@ -128,6 +128,24 @@ export function objectsPanel(ctx) {
 }
 
 let surfGroup = null;
+// Painted backgrounds: four colors and how fast the paint flows.
+const paletteCols = (p, w) => { const P = p.look.palette && p.look.palette.length >= 2 ? p.look.palette : [w.bgTop, w.bgBottom, '#ffffff']; return [0, 1, 2, 3].map((i) => P[i % P.length]); };
+function paintedControls(p, w) {
+  if (PAINTED[w.bg] === undefined) return [];
+  const cols = w.bgCols && w.bgCols.length >= 4 ? w.bgCols : (w.bgCols = paletteCols(p, w));
+  const names = w.bg === 'sky' ? ['Sky top', 'Sky bottom', 'Streaks', 'Haze'] : ['Paint 1', 'Paint 2', 'Paint 3', 'Paint 4'];
+  return [
+    el('div', { class: 'swrow' }, ...cols.map((c, i) => {
+      const inp = el('input', { type: 'color', value: c, title: names[i] });
+      inp.addEventListener('input', () => live(() => { w.bgCols[i] = inp.value; if (i < 2) w[i ? 'bgBottom' : 'bgTop'] = inp.value; }));
+      inp.addEventListener('change', settle);
+      return inp;
+    })),
+    slider('Flow', () => w.bgSpeed ?? 1, (v) => { w.bgSpeed = v; }, { min: 0, max: 3, step: 0.01 }),
+    w.bg === 'marble' ? btns(button('Use palette colors', () => commit(() => { w.bgCols = paletteCols(p, w); }))) : null,
+  ];
+}
+
 // ---- the ◆ stopwatch ----
 const activeCue = () => sortedCues(state.project).filter((q) => q.t <= state.t + 1e-3).pop() || null;
 // Placement values that can be keyed. Keys hold the change from the object's own value.
@@ -313,17 +331,31 @@ async function storeAsset(files) {
 // ---------- Look: mood, palette, background, floor, grade ----------
 export function lookPanel(ctx) {
   const p = state.project, L = p.look, w = p.world, G = p.grade, out = [];
+  const pickMood = (v) => {
+    const W = MOODS[v].world, was = (MOODS[L.mood] || {}).world || {};
+    if (!W.bg && PAINTED[p.world.bg] !== undefined) p.world.bg = 'gradient';
+    if (!W.floor && was.floor) p.world.floor = 'gloss';
+    if (!W.bgCols) delete p.world.bgCols;
+    p.world.bgSpeed = W.bgSpeed ?? 1;
+    L.mood = v; Object.assign(p.world, JSON.parse(JSON.stringify(W)));
+    const c = MOODS[v].rig; p.emitters.forEach((e, i) => { if (e.place !== 'front') e.color = c[i % c.length]; });
+  };
+  const moods = Object.entries(MOODS);
   out.push(section('Mood',
-    tiles(Object.entries(MOODS), () => L.mood, (v) => {
-      L.mood = v; Object.assign(p.world, MOODS[v].world);
-      const c = MOODS[v].rig; p.emitters.forEach((e, i) => { if (e.place !== 'front') e.color = c[i % c.length]; });
-    })));
+    el('div', { class: 'fxlabel' }, 'Zawada-inspired'),
+    tiles(moods.filter(([, m]) => m.zawada), () => L.mood, pickMood),
+    el('div', { class: 'fxlabel' }, 'Studio'),
+    tiles(moods.filter(([, m]) => !m.zawada), () => L.mood, pickMood)));
   out.push(palettePanel(ctx, p));
   out.push(colorMotionPanel(ctx, p));
   out.push(fold('bg', 'Background', true, null,
-    seg(null, [['gradient', 'Gradient'], ['radial', 'Radial'], ['solid', 'Solid'], ['image', 'Image']], () => w.bg, (v) => { w.bg = v; }),
-    w.bg === 'gradient' || w.bg === 'radial' ? color(w.bg === 'radial' ? 'Center' : 'Top', () => w.bgTop, (v) => { w.bgTop = v; }) : null,
-    w.bg === 'image' ? null : color(w.bg === 'solid' ? 'Color' : w.bg === 'radial' ? 'Edge' : 'Bottom', () => w.bgBottom, (v) => { w.bgBottom = v; }),
+    choice(null, [['gradient', 'Gradient'], ['radial', 'Radial'], ['solid', 'Solid'], ['marble', 'Marble'], ['sky', 'Sky streaks'], ['image', 'Image']], () => w.bg, (v) => {
+      w.bg = v;
+      if (PAINTED[v] !== undefined && !(w.bgCols && w.bgCols.length >= 4)) w.bgCols = v === 'sky' ? ['#3fb4ff', '#0d57e0', '#ffffff', '#7ad8ff'] : paletteCols(p, w);
+    }),
+    ...paintedControls(p, w),
+    PAINTED[w.bg] !== undefined ? null : w.bg === 'gradient' || w.bg === 'radial' ? color(w.bg === 'radial' ? 'Center' : 'Top', () => w.bgTop, (v) => { w.bgTop = v; }) : null,
+    w.bg === 'image' || PAINTED[w.bg] !== undefined ? null : color(w.bg === 'solid' ? 'Color' : w.bg === 'radial' ? 'Edge' : 'Bottom', () => w.bgBottom, (v) => { w.bgBottom = v; }),
     w.bg === 'image' ? fileButton(w.bgImage ? 'Replace image…' : 'Choose image…', 'image/*', false, async (files) => {
       const id = await storeAsset(files); commit(() => { w.bgImage = id; });
     }, 'big') : null,

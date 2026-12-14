@@ -27,6 +27,7 @@ export { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.
 export { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline.js';
 export { PostProcess } from '@babylonjs/core/PostProcesses/postProcess.js';
 export { PassPostProcess } from '@babylonjs/core/PostProcesses/passPostProcess.js';
+export { ProceduralTexture } from '@babylonjs/core/Materials/Textures/Procedurals/proceduralTexture.js';
 export { RenderTargetTexture } from '@babylonjs/core/Materials/Textures/renderTargetTexture.js';
 export { ShaderStore } from '@babylonjs/core/Engines/shaderStore.js';
 export { MaterialPluginBase } from '@babylonjs/core/Materials/materialPluginBase.js';
@@ -37,6 +38,7 @@ export { ImportMeshAsync } from '@babylonjs/core/Loading/sceneLoader.js';
 
 // scene components (register themselves)
 import '@babylonjs/core/Layers/layerSceneComponent.js';
+import '@babylonjs/core/Materials/Textures/Procedurals/proceduralTextureSceneComponent.js';
 import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent.js';
 import '@babylonjs/core/Rendering/outlineRenderer.js';
 import '@babylonjs/core/Meshes/instancedMesh.js';

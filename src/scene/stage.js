@@ -2,7 +2,7 @@
 import {
   Engine, Scene, Color3, Color4, Vector3, MeshBuilder, PBRMaterial, DynamicTexture, Layer, Texture,
   EquiRectangularCubeTexture, MirrorTexture, Plane, DefaultRenderingPipeline, SSAO2RenderingPipeline,
-  ImageProcessingConfiguration, FreeCamera, ColorCurves, PostProcess, ShaderStore, RenderTargetTexture, PassPostProcess,
+  ImageProcessingConfiguration, FreeCamera, ColorCurves, PostProcess, ShaderStore, RenderTargetTexture, PassPostProcess, ProceduralTexture,
 } from './bjs.js';
 import { assetGet } from '../core/store.js';
 
@@ -86,6 +86,50 @@ void main(void) {
   }
   gl_FragColor = vec4(col, 1.0);
 }`;
+// Painted backgrounds, drawn by the graphics card and flowing slowly. Marble: poured paint in four
+// colors, swirled by warped noise. Sky: a bright sky with soft white brush streaks drifting across.
+ShaderStore.ShadersStore.paintbgPixelShader = `
+precision highp float;
+varying vec2 vUV;
+uniform float kind, t, aspect;
+uniform vec3 c0, c1, c2, c3;
+float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * n2(p); p = p * 2.03 + 17.1; a *= 0.5; } return v; }
+void main(void) {
+  vec2 p = vec2((vUV.x - 0.5) * max(aspect, 1.0), (vUV.y - 0.5) * max(1.0 / aspect, 1.0));
+  vec3 col;
+  if (kind < 0.5) {
+    vec2 q = p * 2.2;
+    vec2 w1 = vec2(fbm(q + vec2(0.0, t * 0.05)), fbm(q + vec2(5.2, 1.3) - t * 0.04));
+    vec2 w2 = vec2(fbm(q + 3.5 * w1 + vec2(1.7, 9.2) + t * 0.03), fbm(q + 3.5 * w1 + vec2(8.3, 2.8)));
+    float v = fbm(q + 3.0 * w2);
+    float b = fract(v * 3.2 + w2.x * 0.8);
+    float e = 0.06;
+    col = c0;
+    col = mix(col, c1, smoothstep(0.25 - e, 0.25 + e, b));
+    col = mix(col, c2, smoothstep(0.5 - e, 0.5 + e, b));
+    col = mix(col, c3, smoothstep(0.75 - e, 0.75 + e, b));
+    col = mix(col, c0, smoothstep(0.96, 1.0, b));
+    col *= 0.88 + 0.2 * smoothstep(0.3, 0.9, fbm(q * 3.0 + w1));   // a little paint sheen
+  } else {
+    col = mix(c1, c0, smoothstep(-0.6, 0.6, p.y));
+    float acc = 0.0;
+    for (int i = 0; i < 3; i++) {
+      float fi = float(i), sp = 0.02 + 0.015 * fi;
+      vec2 r = vec2(p.x * (0.9 + 0.3 * fi) - t * sp, p.y * (3.2 + fi) + fi * 1.7);
+      r.y += 0.5 * fbm(vec2(r.x * 1.3, fi * 3.1));
+      float s = fbm(r * vec2(1.4, 1.0) + fi * 11.0);
+      acc = max(acc, smoothstep(0.56, 0.66, s) * (0.65 + 0.35 * fbm(r * 4.0)));
+    }
+    col = mix(col, mix(c2, vec3(1.0), 0.6), acc * 0.9);
+    col = mix(col, c3, 0.25 * smoothstep(0.62, 0.78, fbm(p * vec2(1.0, 4.0) + vec2(t * 0.01, 3.0))));
+  }
+  gl_FragColor = vec4(col, 1.0);
+}`;
+export const PAINTED = { marble: 0, sky: 1 };
+
 const GLITCH_KIND = { none: 0, kaleido: 1, mosh: 2 };
 const MOSH_DIR = { right: 0, left: 1, up: 2, down: 3, swirl: 4, burst: 5 };
 
@@ -260,7 +304,8 @@ export class Stage {
   }
   rotateEnv(rad) { this.envRot = rad; if (this.env) this.env.rotationY = rad; }
 
-  syncWorld(w) {
+  syncWorld(w, t = 0) {
+    this.syncPaint(w, t);
     const sig = [w.bg, w.bgTop, w.bgBottom].join('|');
     if (sig !== this.worldSig) {
       this.worldSig = sig;
@@ -274,6 +319,18 @@ export class Stage {
     if (fsig !== this.floorSig) { this.floorSig = fsig; this.buildFloor(w); }
     if (this.floor && w.floorColor !== this.floorCol) { this.floorCol = w.floorColor; this.floor.material.albedoColor = hex(w.floorColor); }
     this.syncBgImage(w);
+  }
+
+  // Painted background (marble, sky): rendered only while it is the background.
+  syncPaint(w, t) {
+    const k = PAINTED[w.bg];
+    this.paintOn = k !== undefined;
+    if (!this.paintOn) { if (this.paint) this.paint.refreshRate = 0; return; }
+    if (!this.paint) this.paint = new ProceduralTexture('paintbg', 512, 'paintbg', this.scene, null, false);
+    const P = this.paint, cols = w.bgCols && w.bgCols.length >= 4 ? w.bgCols : [w.bgTop, w.bgBottom, '#ffffff', w.bgTop];
+    P.refreshRate = 1;
+    P.setFloat('kind', k); P.setFloat('t', t * (w.bgSpeed ?? 1)); P.setFloat('aspect', this.engine.getAspectRatio(this.camera));
+    P.setColor3('c0', hex(cols[0])); P.setColor3('c1', hex(cols[1])); P.setColor3('c2', hex(cols[2])); P.setColor3('c3', hex(cols[3]));
   }
 
   // Background image: loaded once from the project's files, cropped to fill the frame.
@@ -290,7 +347,7 @@ export class Stage {
       });
     }
     const L = this.bgLayer, img = want && this.bgImage;
-    L.texture = img || this.bgTex;
+    L.texture = img || (this.paintOn ? this.paint : this.bgTex);
     if (img) {
       const s = img.getSize(), ia = s.width / s.height, va = this.engine.getAspectRatio(this.camera);
       if (va > ia) { L.scale.set(1, ia / va); L.offset.set(0, (1 - ia / va) / 2); } else { L.scale.set(va / ia, 1); L.offset.set((1 - va / ia) / 2, 0); }

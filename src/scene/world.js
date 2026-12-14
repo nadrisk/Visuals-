@@ -50,8 +50,8 @@ export class World {
     const mods = lfoMods(project, t, actx);
     const cm = (actx.cm = withHue(colorMapper(project, colorMotionAt(project, t, actx.bpm)), modV(mods, 'look.hue')));
     const W = project.world, bh = modV(mods, 'look.bghue'), map = (h, off) => { const c = cm && cm.on('bg') ? cm(h, 'dark', off) : h; return bh ? hueTurn(c, 0.5 * bh) : c; };
-    const world = (cm && cm.on('bg')) || bh ? { ...W, bgTop: map(W.bgTop, 0.5), bgBottom: map(W.bgBottom, 0), floorColor: map(W.floorColor, 0.25) } : W;
-    this.stage.syncWorld(world);
+    const world = (cm && cm.on('bg')) || bh ? { ...W, bgTop: map(W.bgTop, 0.5), bgBottom: map(W.bgBottom, 0), floorColor: map(W.floorColor, 0.25), bgCols: W.bgCols && W.bgCols.map((c, i) => map(c, i * 0.3)) } : W;
+    this.stage.syncWorld(world, t);
     this.objects.evaluate(project, t, actx, mods);
     const b = this.objects.bounds(project), mood = MOODS[project.look.mood] || MOODS.studio;
     const em = project.emitters.map((e, i) => {
