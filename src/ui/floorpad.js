@@ -23,27 +23,27 @@ export function floorPad(ctx) {
     if (c.width !== W * dpr) { c.width = W * dpr; c.height = W * dpr; }
     if (!drag) range = fitRange();
     const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.fillStyle = '#161616'; g.fillRect(0, 0, W, W);
-    g.strokeStyle = '#262626'; g.lineWidth = 1;
+    g.fillStyle = '#121217'; g.fillRect(0, 0, W, W);
+    g.strokeStyle = '#1f1f27'; g.lineWidth = 1;
     for (let v = -Math.floor(range); v <= range; v += 0.5) {
       const [p] = toPx(v, 0, W), [, q] = toPx(0, v, W);
       g.beginPath(); g.moveTo(p, 0); g.lineTo(p, W); g.stroke();
       g.beginPath(); g.moveTo(0, q); g.lineTo(W, q); g.stroke();
     }
-    g.strokeStyle = '#333'; g.beginPath(); g.moveTo(W / 2, 0); g.lineTo(W / 2, W); g.moveTo(0, W / 2); g.lineTo(W, W / 2); g.stroke();
+    g.strokeStyle = '#2c2c36'; g.beginPath(); g.moveTo(W / 2, 0); g.lineTo(W / 2, W); g.moveTo(0, W / 2); g.lineTo(W, W / 2); g.stroke();
     g.fillStyle = '#666'; g.font = '10px system-ui'; g.textAlign = 'center'; g.fillText('FRONT', W / 2, W - 5);
     // camera wedge
     const cam = world.stage.camera.position, [cx, cy] = toPx(cam.x, cam.z, W);
     const a = Math.atan2(cy - W / 2, cx - W / 2), ex = W / 2 + Math.cos(a) * (W / 2 - 10), ey = W / 2 + Math.sin(a) * (W / 2 - 10);
-    g.fillStyle = 'rgba(45,140,235,0.9)'; g.beginPath();
+    g.fillStyle = 'rgba(255,93,147,0.95)'; g.beginPath();
     g.moveTo(ex + Math.cos(a) * 8, ey + Math.sin(a) * 8);
     g.lineTo(ex + Math.cos(a + 2.6) * 9, ey + Math.sin(a + 2.6) * 9); g.lineTo(ex + Math.cos(a - 2.6) * 9, ey + Math.sin(a - 2.6) * 9); g.fill();
     for (const o of state.project.objects) {
       if (o.hidden) continue;
       const f = objs.footprint(o), [x, y] = toPx(o.x, o.z, W), r = Math.max(5, (f.r / range) * (W / 2));
       const sel = o.id === state.sel || o.cluster === state.sel;
-      g.fillStyle = sel ? 'rgba(45,140,235,0.35)' : 'rgba(255,255,255,0.08)';
-      g.strokeStyle = sel ? '#2d8ceb' : o.place === 'float' ? '#888' : '#bbb';
+      g.fillStyle = sel ? 'rgba(255,93,147,0.3)' : 'rgba(255,255,255,0.08)';
+      g.strokeStyle = sel ? '#ff5d93' : o.place === 'float' ? '#888' : '#bbb';
       g.setLineDash(o.place === 'float' ? [3, 3] : []); g.lineWidth = sel ? 2 : 1.2;
       g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); g.stroke(); g.setLineDash([]);
       const t = (o.turn * Math.PI) / 180;

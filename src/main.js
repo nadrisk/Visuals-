@@ -11,7 +11,8 @@ import { tidyClusters, layoutCluster } from './scene/cluster.js';
 import { separate } from './scene/objects.js';
 import { PANELS, songSheet, fmtTime, fmtDur } from './ui/panels.js';
 import { mountTimeline } from './ui/timeline.js';
-import { el, button } from './ui/dom.js';
+import { el, button, setFold } from './ui/dom.js';
+import { icon, hydrateIcons } from './ui/icons.js';
 import { estimate, renderVideo, renderStill } from './export/exporter.js';
 
 const $ = (s) => document.querySelector(s);
@@ -19,6 +20,7 @@ const canvas = $('#render-canvas'), panelEl = $('#panel'), overlay = $('#overlay
 const world = new World(canvas);
 let exporting = false, playing = false, playStart = 0, playFrom = 0;
 const ticks = new Set();
+hydrateIcons();
 
 const ctx = {
   world, ui: { freeTurn: false },
@@ -158,7 +160,25 @@ function refreshPanel() {
   const y = panelEl.scrollTop;
   ticks.clear(); ticks.add(timeline.draw);
   panelEl.replaceChildren(...PANELS[state.tab](ctx).filter(Boolean));
+  jumpBar();
   panelEl.scrollTop = y;
+}
+// Quick links to the sections of a long tab, plus "collapse all".
+function jumpBar() {
+  const targets = [...panelEl.children].filter((n) => (n.dataset.title && !n.classList.contains('fx')) || n.classList.contains('fxlabel'));
+  if (targets.length < 4) return;
+  const go = (n) => {
+    if (n.classList.contains('fold') && !n.classList.contains('open')) { n.classList.add('open'); setFold(n.dataset.fold, true); }
+    const bar = panelEl.querySelector('.jump');
+    panelEl.scrollTo({ top: Math.max(0, n.offsetTop - (bar ? bar.offsetHeight : 0) - 4), behavior: 'smooth' });
+  };
+  const collapse = () => {
+    for (const n of panelEl.querySelectorAll(':scope > .fold.open')) { n.classList.remove('open'); setFold(n.dataset.fold, false); }
+    panelEl.scrollTo({ top: 0 });
+  };
+  panelEl.prepend(el('div', { class: 'jump' },
+    el('button', { class: 'jc', title: 'Collapse all sections', onclick: collapse }, icon('collapse', 14)),
+    ...targets.map((n) => el('button', { class: n.classList.contains('live') ? 'live' : '', onclick: () => go(n) }, n.dataset.title || n.textContent))));
 }
 function showTab() {
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
@@ -168,18 +188,54 @@ document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('cli
 $('#btn-export').addEventListener('click', () => { state.tab = 'export'; showTab(); });
 
 // ---------- layout: fit the video frame in the stage area ----------
+// ---------- UI layout prefs (this device): panel width, timeline height / folded, phone sheet ----------
+const app = $('#app');
+let ui = {};
+try { ui = JSON.parse(localStorage.getItem('nv-ui') || '{}'); } catch { ui = {}; }
+const saveUi = () => { try { localStorage.setItem('nv-ui', JSON.stringify(ui)); } catch { /* private mode */ } };
+const isPhone = () => window.innerWidth < 900;
+function applyUi() {
+  const p = state.project, empty = !p || (!p.song && !p.cues.length && !p.lightEvents.length);
+  if (ui.sideW) app.style.setProperty('--side-w', ui.sideW + 'px');
+  if (ui.tlH) app.style.setProperty('--tl-h', ui.tlH + 'px');
+  app.classList.toggle('tl-min', ui.tl === 'min' || (ui.tl !== 'open' && empty));
+  app.classList.toggle('sheet-full', ui.sheet === 'full');
+}
+$('#btn-tl').addEventListener('click', () => { ui.tl = app.classList.contains('tl-min') ? 'open' : 'min'; saveUi(); applyUi(); });
+function grip(node, onMove) {
+  node.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); node.setPointerCapture(e.pointerId); node.classList.add('on');
+    const mv = (ev) => { onMove(ev); applyUi(); };
+    const up = () => { node.classList.remove('on'); node.removeEventListener('pointermove', mv); node.removeEventListener('pointerup', up); saveUi(); };
+    node.addEventListener('pointermove', mv); node.addEventListener('pointerup', up);
+  });
+}
+grip($('#side-grip'), (e) => { ui.sideW = Math.round(Math.max(300, Math.min(Math.min(640, window.innerWidth - 440), window.innerWidth - e.clientX))); });
+grip($('#tl-grip'), (e) => { ui.tlH = Math.round(Math.max(60, Math.min(Math.min(440, window.innerHeight * 0.55), window.innerHeight - e.clientY))); ui.tl = 'open'; });
+// phone: drag the sheet's grip up for more room, down to see the picture big again (tap toggles)
+{
+  const g = $('#sheet-grip'); let y0 = null;
+  g.addEventListener('pointerdown', (e) => { y0 = e.clientY; g.setPointerCapture(e.pointerId); });
+  g.addEventListener('pointerup', (e) => {
+    if (y0 == null) return; const dy = e.clientY - y0; y0 = null;
+    ui.sheet = Math.abs(dy) < 8 ? (ui.sheet === 'full' ? 'half' : 'full') : dy < 0 ? 'full' : 'half';
+    saveUi(); applyUi(); layout();
+  });
+}
 function layout() {
   const wrap = $('#stage-wrap'), vp = $('#viewport'), a = ASPECTS[state.project ? state.project.aspect : '16:9'];
-  if (window.innerWidth < 900) {
-    const want = Math.round(Math.min(window.innerHeight * 0.4, (window.innerWidth - 12) / a + 12));
+  if (isPhone() && !app.classList.contains('present')) {
+    const want = Math.round(Math.min(window.innerHeight * (ui.sheet === 'full' ? 0.2 : 0.4), (window.innerWidth - 16) / a + 16));
     if (wrap.style.height !== want + 'px') wrap.style.height = want + 'px';
   } else wrap.style.height = '';
-  const W = wrap.clientWidth - 12, H = wrap.clientHeight - 12;
+  const pad = app.classList.contains('present') ? 0 : isPhone() ? 16 : 28;
+  const W = wrap.clientWidth - pad, H = wrap.clientHeight - pad;
   let w = W, h = W / a; if (h > H) { h = H; w = H * a; }
   vp.style.width = Math.floor(w) + 'px'; vp.style.height = Math.floor(h) + 'px';
   world.stage.engine.resize();
 }
 new ResizeObserver(() => layout()).observe($('#stage-wrap'));
+window.addEventListener('resize', () => layout());
 
 // ---------- transport ----------
 const timeline = mountTimeline($('#timeline'), ctx);
@@ -190,22 +246,63 @@ function setTime(t) {
 }
 function startPlay() {
   if (state.t >= duration(state.project) - 0.05) state.t = 0;
-  playing = true; playBtn.textContent = '❚❚';
+  playing = true; playIcons();
   play(state.t); playStart = performance.now(); playFrom = state.t;
 }
-function stopPlay() { playing = false; playBtn.textContent = '▶'; stop(); }
+function stopPlay() { playing = false; playIcons(); stop(); }
+function playIcons() {
+  playBtn.replaceChildren(icon(playing ? 'pause' : 'play', 17)); playBtn.title = playing ? 'Pause (Space)' : 'Play (Space)';
+  $('#pr-play').replaceChildren(icon(playing ? 'pause' : 'play', 22));
+}
 playBtn.addEventListener('click', () => (playing ? stopPlay() : startPlay()));
 $('#btn-start').addEventListener('click', () => setTime(0));
 $('#btn-addcue').addEventListener('click', () => ctx.addCue());
 $('#btn-prevcue').addEventListener('click', () => ctx.stepCue(-1));
 $('#btn-nextcue').addEventListener('click', () => ctx.stepCue(1));
 
+// ---------- full-screen preview: only the picture; tap to show the controls ----------
+const presentUi = $('#present-ui'); let fadeT = 0;
+const present = () => app.classList.contains('present');
+function wakePresent() { presentUi.classList.remove('fade'); clearTimeout(fadeT); fadeT = setTimeout(() => playing && presentUi.classList.add('fade'), 2200); }
+function enterPresent() {
+  app.classList.add('present'); presentUi.hidden = false; world.objects.setHighlight(null); layout();
+  const de = document.documentElement;
+  if (de.requestFullscreen && !document.fullscreenElement) de.requestFullscreen().catch(() => {});
+  if (!playing) startPlay();
+  wakePresent();
+}
+function exitPresent() {
+  if (!present()) return;
+  app.classList.remove('present'); presentUi.hidden = true; clearTimeout(fadeT); world.objects.setHighlight(state.sel);
+  if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  layout();
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) exitPresent(); });
+$('#btn-full').addEventListener('click', enterPresent);
+$('#pr-exit').addEventListener('click', exitPresent);
+$('#pr-play').addEventListener('click', () => { playing ? stopPlay() : startPlay(); wakePresent(); });
+presentUi.addEventListener('pointermove', wakePresent);
+
+// ---------- keyboard shortcuts sheet ----------
+function showKeys() {
+  const K = [['Space', 'Play / pause'], ['F', 'Full-screen preview'], ['Esc', 'Leave full screen / close'], ['T', 'Show / hide the timeline'],
+    ['⌘Z', 'Undo'], ['⇧⌘Z', 'Redo'], ['⌘D', 'Duplicate object'], ['⌫', 'Delete the selected object, cue or light event'],
+    ['M', 'Add a camera cue here'], ['J  /  K', 'Previous / next cue'], ['L', 'Add a light hit here'], ['Home', 'Go to the start'],
+    ['1 – 5', 'Objects · Look · Light · Camera · Export'], ['?', 'This list']];
+  openOverlay(el('div', { class: 'box' }, el('h3', {}, 'Keyboard shortcuts'),
+    el('div', { class: 'keys' }, ...K.flatMap(([k, t]) => [el('kbd', {}, k), el('span', {}, t)])),
+    el('h4', {}, 'Controls'),
+    el('p', { class: 'hint' }, 'Drag a pink number sideways to change it (hold Shift for fine steps), or click it to type. Double-click a slider to reset it. Drag the edge of the panel or the top of the timeline to resize them.'),
+    el('div', { class: 'btns' }, button('Close', closeOverlay))));
+}
+$('#btn-help').addEventListener('click', showKeys);
+
 // ---------- viewer: tap to select, drag to look around (preview only) ----------
 const orbitBtn = $('#btn-orbit');
 $('#btn-peek').addEventListener('click', () => ctx.peek());
 orbitBtn.addEventListener('click', () => { quiet((p) => { p.view.orbit = !p.view.orbit; }); orbitBtn.classList.toggle('on', state.project.view.orbit); });
 let down = null;
-canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, moved: false }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointerdown', (e) => { if (present()) { wakePresent(); return; } down = { x: e.clientX, y: e.clientY, moved: false }; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   if (!down) return;
   const dx = e.clientX - down.x, dy = e.clientY - down.y, p = state.project;
@@ -233,8 +330,16 @@ canvas.addEventListener('pointerup', () => {
 
 // ---------- keyboard (Mac) ----------
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { if (present()) exitPresent(); else if (!overlay.hidden && !exporting) closeOverlay(); return; }
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName) || !overlay.hidden) return;
   const mod = e.metaKey || e.ctrlKey;
+  if (!mod && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === 'f') { e.preventDefault(); present() ? exitPresent() : enterPresent(); return; }
+    if (k === 't') { $('#btn-tl').click(); return; }
+    if (e.key === '?') { showKeys(); return; }
+    if ('12345'.includes(e.key) && e.key.length === 1) { state.tab = ['objects', 'look', 'light', 'camera', 'export'][+e.key - 1]; showTab(); return; }
+  }
   if (e.code === 'Space') { e.preventDefault(); playing ? stopPlay() : startPlay(); }
   else if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); ctx.duplicate(); }
@@ -426,6 +531,7 @@ world.stage.engine.runRenderLoop(() => {
     $('#draft-badge').hidden = boost <= 1.01;
   }
   timeLabel.textContent = `${fmtTime(state.t)} / ${fmtTime(duration(state.project))}`;
+  if (present()) $('#pr-time').textContent = timeLabel.textContent;
   timeline.draw();
   if (now - lastUi > 120) {
     lastUi = now; for (const fn of ticks) if (fn !== timeline.draw) fn();
@@ -448,13 +554,13 @@ onChange(async (kind) => {
   if (kind === 'live') return; // the render loop picks up live changes by itself
   if (!state.project.objects.find((o) => o.id === state.sel) && !(state.project.clusters || []).some((c) => c.id === state.sel)) state.sel = null;
   await world.sync(state.project);
-  world.objects.setHighlight(state.sel);
+  world.objects.setHighlight(present() ? null : state.sel);
   orbitBtn.classList.toggle('on', state.project.view.orbit);
   orbitBtn.hidden = state.project.cues.length > 0;
   if (state.cue && !selectedCue()) state.cue = null;
   if (state.ev && !selectedEvent()) state.ev = null;
   $('#proj-name').textContent = state.project.name;
-  layout(); refreshPanel(); reportErrors();
+  applyUi(); layout(); refreshPanel(); reportErrors();
   if (songOpen && !overlay.contains(document.activeElement)) openSong();
 });
 
@@ -468,6 +574,7 @@ onChange(async (kind) => {
   if (id) await openProject(id);
   if (!state.project) await newProjectFrom(true);
   window.__app = { world, state, audio, ctx }; // for tests
+  applyUi(); layout();
 })();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});

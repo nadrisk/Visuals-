@@ -1,6 +1,7 @@
 // The five tabs: Objects, Look, Light, Camera, Export, plus the Song sheet.
 // Main controls stay open; settings used less often fold away (and the app remembers what you open).
-import { el, row, hint, section, button, slider, seg, tiles, color, toggle, select, textInput, dial, fileButton, fold, more, choice, fxCard, keyButton, setFold } from './dom.js';
+import { el, row, hint, section, button, slider, seg, tiles, color, toggle, select, textInput, dial, fileButton, fold, more, choice, fxCard, keyButton, setFold, foldOpen } from './dom.js';
+import { icon } from './icons.js';
 import { floorPad } from './floorpad.js';
 import { state, commit, live, settle, quiet, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
 import { RHYTHMS, RHYTHM_HINT, TRIGGERS, EVENT_TYPES, POSITIONS } from '../scene/rhythm.js';
@@ -26,29 +27,46 @@ import { newCluster, packCluster, layoutCluster, membersOf, clusterOf, tidyClust
 import { SHAPES, RATES, MAX_LFOS, newLfo, wave, lfoTargets, lfoTab, TAB_DEFAULT } from '../scene/lfo.js';
 
 const KIND_ICON = { shape: '◆', model: '▲', text: 'T', extrude: '▣' };
+const FX_TAG = { copies: 'Copies', slice: 'Slice', deform: 'Deform', echo: 'Echo', motion: 'Beat' };
 const SHAPE_TILES = [['sphere', '●'], ['box', '■'], ['torus', '◎'], ['knot', '∞'], ['cylinder', '▮'], ['cone', '▲'], ['capsule', '⬮'], ['gem', '◆'], ['bloom', '✿']];
 export const fmtTime = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 export const fmtDur = (s) => (s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
 const label = (list, v) => (list.find(([k]) => k === v) || [, ''])[1];
 const btns = (...b) => el('div', { class: 'btns' }, ...b);
+const tipBtn = (kid, title, fn, cls = '') => { const b = button(kid, fn, cls); b.title = title; return b; };
+// Mark a section that is doing something: its icon and note turn candy.
+const lit = (sec, on) => { if (on && sec) sec.classList.add('live'); return sec; };
 
 // ---------- Objects ----------
 export function objectsPanel(ctx) {
   const p = state.project, o = selected(), objs = ctx.world.objects, out = [];
   out.push(el('div', { class: 'bar' },
-    button('＋ Add', () => addSheet(ctx), 'primary big'),
+    button(['＋ Add'], () => addSheet(ctx), 'primary big'),
     el('span', { class: 'grow' }),
-    el('label', { class: 'mini' }, el('input', { type: 'checkbox', checked: p.allowOverlap, onchange: (e) => commit((q) => { q.allowOverlap = e.target.checked; separate(q, objs); }) }), ' Allow overlap')));
-  const layer = (x, sub) => el('div', { class: 'layer' + (sub ? ' sub' : '') + (x.id === state.sel ? ' on' : '') + (x.hidden ? ' off' : ''), onclick: () => ctx.select(x.id) },
-    el('i', {}, KIND_ICON[x.kind] || '◆'), el('span', {}, x.name),
-    el('button', { class: 'eye', title: x.hidden ? 'Show' : 'Hide', onclick: (e) => { e.stopPropagation(); commit(() => { x.hidden = !x.hidden; }); } }, x.hidden ? '◌' : '●'));
+    el('label', { class: 'mini', title: 'Let objects pass through each other' }, 'Allow overlap', el('input', { type: 'checkbox', checked: p.allowOverlap, onchange: (e) => commit((q) => { q.allowOverlap = e.target.checked; separate(q, objs); }) }))));
+  const eye = (hidden, flip) => el('button', { class: 'eye', title: hidden ? 'Show' : 'Hide', onclick: (e) => { e.stopPropagation(); commit(flip); } }, icon(hidden ? 'eyeoff' : 'eye', 15));
+  const layer = (x, sub) => {
+    const col = x.material && x.material.preset !== 'original' ? x.material.color : '#9a9aa6';
+    const glyph = x.kind === 'shape' ? (SHAPE_TILES.find(([k]) => k === x.shape) || [, '◆'])[1] : KIND_ICON[x.kind] || '◆';
+    const fx = (x.fx || []).filter((f) => f.on).map((f) => FX_TAG[f.type]).filter(Boolean);
+    return el('div', { class: 'layer' + (sub ? ' sub' : '') + (x.id === state.sel ? ' on' : '') + (x.hidden ? ' off' : ''), onclick: () => ctx.select(x.id), title: x.name },
+      el('b', { class: 'ob', style: { background: `linear-gradient(135deg, ${col}, color-mix(in srgb, ${col} 55%, #000))` } }, el('small', { style: { color: '#fffd', fontSize: '11px', textShadow: '0 1px 2px #0008' } }, glyph)),
+      el('span', {}, x.name),
+      fx.length ? el('span', { class: 'tags' }, ...fx.slice(0, 2).map((t) => el('em', {}, t)), fx.length > 2 ? el('em', {}, '+' + (fx.length - 2)) : null) : null,
+      eye(x.hidden, () => { x.hidden = !x.hidden; }));
+  };
   const rows = [], listed = new Set();
   for (const x of p.objects) {
     if (listed.has(x.id)) continue;
     const C = x.cluster && (p.clusters || []).find((q) => q.id === x.cluster);
     if (!C) { rows.push(layer(x)); continue; }
-    rows.push(el('div', { class: 'layer' + (C.id === state.sel ? ' on' : ''), onclick: () => ctx.select(C.id) }, el('i', {}, '✳'), el('span', {}, C.name), el('small', {}, String(membersOf(p, C).length))));
-    for (const m of membersOf(p, C)) { listed.add(m.id); rows.push(layer(m, true)); }
+    const ms = membersOf(p, C), open = foldOpen('clrow-' + C.id, true), allHidden = ms.every((m) => m.hidden);
+    rows.push(el('div', { class: 'layer' + (C.id === state.sel ? ' on' : '') + (open ? ' open' : '') + (allHidden ? ' off' : ''), onclick: () => ctx.select(C.id) },
+      el('button', { class: 'fold-btn', title: open ? 'Fold' : 'Unfold', onclick: (e) => { e.stopPropagation(); setFold('clrow-' + C.id, !open); ctx.refresh(); } }, icon('chev', 14)),
+      el('b', { class: 'ob', style: { background: 'var(--candy)', color: '#fff' } }, icon('cluster', 13)),
+      el('span', {}, C.name), el('small', {}, `${ms.length} pieces`),
+      eye(allHidden, () => { for (const m of ms) m.hidden = !allHidden; })));
+    for (const m of ms) { listed.add(m.id); if (open) rows.push(layer(m, true)); }
   }
   out.push(el('div', { class: 'layers' }, ...rows, p.objects.length ? null : hint('Empty scene. Press ＋ Add to start.')));
   const arrangeAll = p.objects.filter((x) => !x.cluster).length > 1 ? fold('arrange', 'Arrange all', false, null,
@@ -61,7 +79,7 @@ export function objectsPanel(ctx) {
   const name = el('input', { value: o.name });
   name.addEventListener('change', () => commit(() => { o.name = name.value || o.name; }));
   out.push(el('div', { class: 'objhead' }, name,
-    button('⧉', () => ctx.duplicate(), ''), button('🗑', () => ctx.remove(), 'danger')));
+    tipBtn(icon('copy', 16), 'Duplicate (⌘D)', () => ctx.duplicate(), 'icon'), tipBtn(icon('trash', 16), 'Delete', () => ctx.remove(), 'icon danger')));
   const c = activeCue(), kHere = c && c.objs && c.objs[o.id] ? Object.keys(c.objs[o.id]).length : 0;
   if (kHere) out.push(el('div', { class: 'keyed' }, `◆ ${kHere} keyed at cue ${c.name}`,
     button('Clear', () => commit(() => { delete c.objs[o.id]; }))));
@@ -81,10 +99,10 @@ export function objectsPanel(ctx) {
     o.place === 'on' ? select('On', bases.map((x) => [x.id, x.name]), () => o.on, (v) => { o.on = v; sep(); }) : null,
     o.place === 'on' ? null : floorPad(ctx),
     o.place === 'float' ? slider('Height', () => o.height, (v) => { o.height = v; sep(); }, { min: MIN_FLOAT, max: 3, step: 0.01 }) : null,
-    K('size', (get, set) => slider('Size', get, (v) => { set(v); sep(); }, { min: 0.2, max: 4, step: 0.01 })),
+    K('size', (get, set) => slider('Size', get, (v) => { set(v); sep(); }, { min: 0.2, max: 4, step: 0.01, def: 1 })),
     K('turn', (get, set) => dial('Turn', get, set, { snap: () => !ctx.ui.freeTurn })),
     more('place',
-      K('lift', (get, set) => slider('Lift', get, set, { min: 0, max: 3, step: 0.01 })),
+      K('lift', (get, set) => slider('Lift', get, set, { min: 0, max: 3, step: 0.01, def: 0 })),
       K('show', (get, set) => toggle('Visible', () => get() > 0.5, (v) => set(v ? 1 : 0))),
       row('', el('label', { class: 'mini' }, el('input', { type: 'checkbox', checked: !!ctx.ui.freeTurn, onchange: (e) => { ctx.ui.freeTurn = e.target.checked; } }), ' Free turn (no 15° snap)')),
       c ? hint('◆ keys a value at the current cue; the object travels to it the way the camera arrives.') : null)));
@@ -124,14 +142,14 @@ export function objectsPanel(ctx) {
   ));
   if (!orig) {
     const kind = DETAIL_KIND[D.kind], on = D.kind !== 'none';
-    out.push(fold('detail', 'Detail', false, on ? label(DETAILS, D.kind) : '',
+    out.push(lit(fold('detail', 'Detail', false, on ? label(DETAILS, D.kind) : '',
       choice(null, DETAILS, () => D.kind, (v) => { D.kind = v; if (DETAIL_KIND[v] === '3d' && D.scale > 10) D.scale = 6; }),
       DETAIL_HINT[D.kind] ? hint(DETAIL_HINT[D.kind]) : null,
       on ? slider(kind === 'paint' ? 'Size' : 'Scale', () => D.scale, (v) => { D.scale = v; }, { min: 0.5, max: 16, step: 0.1 }) : null,
       on ? slider(kind === '3d' ? 'Length' : kind === 'paint' ? 'Amount' : 'Strength', () => D.strength, (v) => { D.strength = v; }, { min: 0, max: kind === 'paint' ? 1 : 1.5, step: 0.01 }) : null,
       kind === 'paint' ? color('Second color', () => D.color || '#ffffff', (v) => { D.color = v; }) : null,
       kind === 'paint' ? (D.color ? btns(button('Use palette color', () => commit(() => { delete D.color; }))) : hint('Uses the next color of the palette until you pick one.')) : null,
-      kind === '3d' ? toggle('Grow with the hats', () => !!D.react, (v) => { D.react = v; }) : null));
+      kind === '3d' ? toggle('Grow with the hats', () => !!D.react, (v) => { D.react = v; }) : null), on));
   }
 
   out.push(el('div', { class: 'fxlabel' }, 'Effects'));
@@ -263,7 +281,7 @@ function sliceCard(ctx, o, f, on, rm) {
       g.fillStyle = cols[i] || o.material.color; g.globalAlpha = 0.35 + 0.65 * Math.min(1, a * 1.5 + 0.2);
       const h = 10 + 50 * a; g.fillRect(i * w + 2, 62 - h, w - 4, h);
     }
-    g.globalAlpha = 1; g.fillStyle = '#2d8ceb'; g.fillRect(((v.focus + 1) / 2) * 480 - 1.5, 0, 3, 64);
+    g.globalAlpha = 1; g.fillStyle = '#ff5d93'; g.fillRect(((v.focus + 1) / 2) * 480 - 1.5, 0, 3, 64);
   };
   draw(); ctx.onTick(draw);
   return fxCard('fx:slice', 'Slice', `${N} ${S.dir} · ${Math.round(S.separate * 100)}%`, f.on, on, rm,
@@ -334,7 +352,7 @@ function clusterPanel(ctx, C) {
   name.addEventListener('change', () => commit(() => { C.name = name.value || C.name; }));
   out.push(el('div', { class: 'objhead' }, name,
     button('Ungroup', () => { commit((q) => { ungroup(q, objs, C); }); ctx.select(null); }),
-    button('🗑', () => { if (!confirm(`Delete ${C.name} and its ${list.length} pieces?`)) return; commit((q) => { q.objects = q.objects.filter((x) => x.cluster !== C.id); for (const c of q.cues) if (c.objs) { delete c.objs[C.id]; for (const m of list) delete c.objs[m.id]; } tidyClusters(q); }); ctx.select(null); }, 'danger')));
+    tipBtn(icon('trash', 16), 'Delete the cluster', () => { if (!confirm(`Delete ${C.name} and its ${list.length} pieces?`)) return; commit((q) => { q.objects = q.objects.filter((x) => x.cluster !== C.id); for (const c of q.cues) if (c.objs) { delete c.objs[C.id]; for (const m of list) delete c.objs[m.id]; } tidyClusters(q); }); ctx.select(null); }, 'icon danger')));
   const SPK = { base: (c) => c.spacing, setBase: (c, v) => { c.spacing = v; re(); }, toKey: (c, v) => v, fromKey: (c, k) => k, neutral: (c) => c.spacing };
   out.push(fold('cluster', 'Cluster', true, `${list.length} pieces`,
     floorPad(ctx),
@@ -452,12 +470,12 @@ export function lookPanel(ctx) {
     el('div', { class: 'chips' }, ...Object.entries(GRADES).map(([k, g]) =>
       el('button', { class: 'chip2' + (G.look === k ? ' on' : ''), onclick: () => commit(() => { Object.assign(G, g.v, { look: k }); }) }, g.label))),
     slider('Exposure', () => G.exposure, setG('exposure'), { min: -1, max: 1, step: 0.01 }),
-    slider('Contrast', () => G.contrast, setG('contrast'), { min: 0.6, max: 1.6, step: 0.01 }),
+    slider('Contrast', () => G.contrast, setG('contrast'), { min: 0.6, max: 1.6, step: 0.01, def: 1 }),
     slider('Saturation', () => G.saturation, setG('saturation'), { min: -100, max: 60, step: 1 }),
     more('grade',
       slider('Warmth', () => G.warmth, setG('warmth'), { min: -1, max: 1, step: 0.01 }),
-      slider('Vignette', () => G.vignette, setG('vignette'), { min: 0, max: 1, step: 0.01 }),
-      slider('Grain', () => G.grain, setG('grain'), { min: 0, max: 1, step: 0.01 }))));
+      slider('Vignette', () => G.vignette, setG('vignette'), { min: 0, max: 1, step: 0.01, def: 0.15 }),
+      slider('Grain', () => G.grain, setG('grain'), { min: 0, max: 1, step: 0.01, def: 0 }))));
   out.push(lfoSection('look'));
   return out;
 }
@@ -506,12 +524,12 @@ function colorMotionPanel(ctx, p) {
   };
   const mode = val('mode'), anyOn = mode !== 'off' || isLookKeyed(p, 'mode');
   const note = mode === 'off' ? (anyOn ? 'keyed' : 'Off') : `${CM_MODES.find(([k]) => k === mode)[1]} · ${val('bars')} bar${val('bars') > 1 ? 's' : ''}`;
-  return fold('cmotion', 'Color motion', true, note,
+  return lit(fold('cmotion', 'Color motion', true, note,
     keyed('mode', seg('Mode', CM_MODES, () => mode, put('mode'))),
     anyOn ? keyed('bars', seg('Cycle', CM_BARS.map((b) => [b, String(b)]), () => val('bars'), put('bars'))) : null,
     anyOn ? el('div', { class: 'chips' }, ...CM_PARTS.map(([k, l]) =>
       el('button', { class: 'chip2' + (C[k] !== false ? ' on' : ''), onclick: () => commit(() => { C[k] = C[k] === false; }) }, l))) : null,
-    mode === 'off' ? null : hint(mode === 'hue' ? 'One turn of the color wheel per cycle.' : 'One loop through the palette per cycle.'));
+    mode === 'off' ? null : hint(mode === 'hue' ? 'One turn of the color wheel per cycle.' : 'One loop through the palette per cycle.')), mode !== 'off');
 }
 
 // ---------- Light ----------
@@ -553,7 +571,7 @@ export function lightPanel(ctx) {
 
   out.push(fold('key', 'Key light & shadows', false, L.shadows === false ? 'no shadows' : '',
     slider('Brightness', () => L.brightness, (v) => { L.brightness = v; }, { min: 0, max: 2, step: 0.01 }),
-    slider('Ambient', () => L.ambient ?? 1, (v) => { L.ambient = v; }, { min: 0, max: 1.6, step: 0.01 }),
+    slider('Ambient', () => L.ambient ?? 1, (v) => { L.ambient = v; }, { min: 0, max: 1.6, step: 0.01, def: 1 }),
     toggle('Shadows', () => L.shadows !== false, (v) => { L.shadows = v; }),
     L.shadows === false ? null : slider('Shadow strength', () => L.shadow ?? 1, (v) => { L.shadow = v; }, { min: 0, max: 1, step: 0.01 }),
     more('key',
@@ -561,8 +579,8 @@ export function lightPanel(ctx) {
       slider('Height', () => L.keyHeight, (v) => { L.keyHeight = v; }, { min: 10, max: 85, step: 1, unit: '°' }),
       slider('Rim light', () => L.rim, (v) => { L.rim = v; }, { min: 0, max: 2, step: 0.01 }),
       slider('Softness', () => L.softness, (v) => { L.softness = v; }, { min: 0, max: 1, step: 0.01 }))));
-  out.push(fold('air', 'Haze', false, rig.haze > 0.001 ? rig.haze.toFixed(2) : 'off',
-    slider('Haze', () => rig.haze, (v) => { rig.haze = v; }, { min: 0, max: 1, step: 0.01 })));
+  out.push(lit(fold('air', 'Haze', false, rig.haze > 0.001 ? rig.haze.toFixed(2) : 'off',
+    slider('Haze', () => rig.haze, (v) => { rig.haze = v; }, { min: 0, max: 1, step: 0.01, def: 0 })), rig.haze > 0.001));
   out.push(lfoSection('light'));
   return out;
 }
@@ -599,13 +617,13 @@ function emitterRows(p) {
 
 function eventSections(ctx) {
   const p = state.project, e = selectedEvent(), out = [];
-  out.push(fold('events', 'Light events', !!p.lightEvents.length, p.lightEvents.length ? String(p.lightEvents.length) : '',
+  out.push(lit(fold('events', 'Light events', !!p.lightEvents.length, p.lightEvents.length ? String(p.lightEvents.length) : '',
     el('div', { class: 'chips' }, ...EVENT_TYPES.map(([k, l]) => el('button', { class: 'chip2', onclick: () => ctx.addEvent(k) }, '＋ ' + l))),
     hint('Added at the playhead. Drag them on the timeline; drag the right edge to lengthen.'),
     p.lightEvents.length ? el('div', { class: 'layers' }, ...[...p.lightEvents].sort((a, b) => a.t - b.t).map((x) =>
       el('div', { class: 'layer' + (x.id === state.ev ? ' on' : ''), onclick: () => { ctx.selectEvent(x.id); ctx.setTime(x.t); } },
         el('i', { style: { color: x.type === 'blackout' ? '#666' : x.color } }, '■'),
-        el('span', {}, `${fmtTime(x.t)}  ${EVENT_LABEL[x.type]}`), el('small', {}, POS_LABEL[x.pos])))) : null));
+        el('span', {}, `${fmtTime(x.t)}  ${EVENT_LABEL[x.type]}`), el('small', {}, POS_LABEL[x.pos])))) : null), p.lightEvents.length > 0));
   if (!e) return out;
   const bpm = p.song ? p.song.bpm : 120, beat = 60 / bpm;
   out.push(section(`Event · ${EVENT_LABEL[e.type]} at ${fmtTime(e.t)}`,
@@ -697,7 +715,7 @@ export function cameraPanel(ctx) {
     ...moveControls(c)));
   const F = c.fx, active = ['zoom', 'roll', 'shake', 'cuts'].filter((k) => F[k] > 0).length + (c.stutter ? 1 : 0);
   const gl = F.glitch && F.glitch !== 'none';
-  out.push(fold('fx', 'FX', false, [gl ? label(GLITCHES, F.glitch) : '', active ? `${active} on the beat` : ''].filter(Boolean).join(' · '),
+  out.push(lit(fold('fx', 'FX', false, [gl ? label(GLITCHES, F.glitch) : '', active ? `${active} on the beat` : ''].filter(Boolean).join(' · '),
     choice('Glitch', GLITCHES, () => F.glitch || 'none', (v) => { F.glitch = v; }),
     ...(gl ? glitchControls(F) : []),
     el('div', { class: 'fxlabel' }, 'On the beat'),
@@ -707,7 +725,7 @@ export function cameraPanel(ctx) {
     more('beatfx',
       slider('Roll kick', () => F.roll, (v) => { F.roll = v; }, { min: 0, max: 1, step: 0.01 }),
       slider('Beat cuts', () => F.cuts, (v) => { F.cuts = v; }, { min: 0, max: 1, step: 0.01 }),
-      seg('Stutter', STUTTERS, () => c.stutter, (v) => { c.stutter = v; }))));
+      seg('Stutter', STUTTERS, () => c.stutter, (v) => { c.stutter = v; }))), gl || active > 0));
   out.push(lfoSection('cam'));
   return out;
 }
@@ -730,7 +748,7 @@ function glitchControls(F) {
 // A small drawing of one LFO's wave over two cycles.
 function wavePreview(l) {
   const c = el('canvas', { class: 'wave', width: 240, height: 40 }), g = c.getContext('2d');
-  g.strokeStyle = '#3d8bfd'; g.lineWidth = 2; g.beginPath();
+  g.strokeStyle = '#ff5d93'; g.lineWidth = 2; g.beginPath();
   for (let x = 0; x <= 240; x++) {
     const y = 20 - 15 * wave({ ...l, sync: false, hz: 1 }, (x / 240) * 2, {}) * Math.min(1, Math.abs(l.depth) + 0.15) * Math.sign(l.depth || 1);
     if (x) g.lineTo(x, y); else g.moveTo(x, y);
@@ -762,14 +780,14 @@ function lfoSection(tab, objId = null) {
       slider('Depth', () => l.depth, (v) => { l.depth = v; }, { min: -1, max: 1, step: 0.01 }),
       more('lfo',
         seg('Timing', [[true, 'Beat sync'], [false, 'Free']], () => l.sync, (v) => { l.sync = v; }),
-        slider('Phase', () => l.phase, (v) => { l.phase = v; }, { min: 0, max: 1, step: 0.01 })),
+        slider('Phase', () => l.phase, (v) => { l.phase = v; }, { min: 0, max: 1, step: 0.01, def: 0 })),
       btns(button('Remove', () => commit(() => { p.lfos.splice(p.lfos.indexOf(l), 1); }), 'danger')));
   });
   const first = objId ? (pre === 'cl' ? `cl.${objId}.spacing` : `obj.${objId}.size`) : TAB_DEFAULT[tab];
-  return fold('lfos-' + tab, 'LFOs', false, mine.length ? String(mine.length) : '',
+  return lit(fold('lfos-' + tab, 'LFOs', false, mine.length ? String(mine.length) : '',
     mine.length ? null : hint(LFO_HINT[tab]),
     ...items,
-    mine.length < MAX_LFOS && targets.length ? btns(button('＋ Add LFO', () => commit(() => { p.lfos.push(newLfo({ target: first })); }))) : null);
+    mine.length < MAX_LFOS && targets.length ? btns(button('＋ Add LFO', () => commit(() => { p.lfos.push(newLfo({ target: first })); }))) : null), mine.length > 0);
 }
 
 // ---------- Song sheet (from the ♪ button by the play controls) ----------

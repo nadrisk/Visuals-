@@ -1,6 +1,14 @@
 // Small UI kit. Rows look like After Effects' Effect Controls: label on the left, control on the
 // right, blue "scrubby" numbers you can drag sideways (or tap to type).
 import { live, settle, commit } from '../core/state.js';
+import { icon } from './icons.js';
+
+// Section icons, by fold key (or section title).
+const SEC_ICON = { place: 'place', text: 'text', extrude: 'layers', bloom: 'sparkle', surface: 'surface', detail: 'detail', arrange: 'shapes',
+  cluster: 'cluster', cljoin: 'plus', palette: 'look', cmotion: 'wave', bg: 'color', floor: 'layers', air: 'wave', grade: 'sliders',
+  key: 'light', rhythm: 'zap', events: 'bulb', hits: 'music', cues: 'cue', move: 'orbit', camera: 'camera', fx: 'glitch', output: 'film',
+  lfos: 'lfo', Mood: 'look', Setups: 'bulb', Emitters: 'light', Shot: 'camera', Preset: 'film', Tempo: 'music' };
+const secIcon = (k) => { const n = SEC_ICON[k] || SEC_ICON[String(k).split('-')[0]]; return n ? el('b', { class: 'sic' }, icon(n, 14)) : null; };
 
 export function el(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -19,21 +27,30 @@ export function el(tag, attrs = {}, ...kids) {
 export const row = (label, ...ctl) => el('div', { class: 'row' }, el('label', {}, label), el('div', { class: 'ctl' }, ...ctl));
 export const hint = (text) => el('p', { class: 'hint' }, text);
 export function section(title, ...kids) {
-  return el('section', { class: 'sec' }, title ? el('h4', {}, title) : null, ...kids);
+  return el('section', { class: 'sec', 'data-title': title || null }, title ? el('h4', {}, secIcon(title), title) : null, ...kids);
 }
 export function button(label, onclick, cls = '') { return el('button', { class: 'btn ' + cls, onclick }, label); }
 
 const decimals = (step) => (String(step).split('.')[1] || '').length;
 
 // Number with a slider. Dragging the blue number works like After Effects.
-export function slider(label, get, set, { min = 0, max = 1, step = 0.01, unit = '' } = {}) {
+export function slider(label, get, set, { min = 0, max = 1, step = 0.01, unit = '', def = null } = {}) {
+  if (def == null && min < 0 && max > 0) def = 0; // two-way sliders reset to the middle
   const clamp = (v) => Math.min(max, Math.max(min, Math.round(v / step) * step));
   const fmt = (v) => Number(v).toFixed(decimals(step)) + unit;
   const range = el('input', { type: 'range', min, max, step, value: get() });
-  const num = el('span', { class: 'scrub', title: 'Drag sideways, or tap to type' }, fmt(get()));
-  const apply = (v) => { v = clamp(v); live(() => set(v)); range.value = v; num.textContent = fmt(v); };
+  const num = el('span', { class: 'scrub', title: 'Drag sideways, or tap to type' + (def != null ? ' · double-tap the slider to reset' : '') }, fmt(get()));
+  const fill = (v) => range.style.setProperty('--p', ((v - min) / (max - min || 1)) * 100 + '%');
+  const apply = (v) => { v = clamp(v); live(() => set(v)); range.value = v; num.textContent = fmt(v); fill(v); };
+  fill(get());
   range.addEventListener('input', () => apply(parseFloat(range.value)));
   range.addEventListener('change', settle);
+  if (def != null) {
+    let lastTap = 0;
+    const reset = () => { apply(def); settle(); };
+    range.addEventListener('dblclick', reset);
+    range.addEventListener('pointerup', (e) => { if (e.pointerType !== 'touch') return; const n = performance.now(); if (n - lastTap < 320) reset(); lastTap = n; });
+  }
   let drag = null;
   num.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, v: get(), moved: false }; num.setPointerCapture(e.pointerId); });
   num.addEventListener('pointermove', (e) => {
@@ -43,7 +60,7 @@ export function slider(label, get, set, { min = 0, max = 1, step = 0.01, unit = 
   });
   num.addEventListener('pointerup', () => {
     if (drag && !drag.moved) {
-      const inp = el('input', { type: 'number', value: get(), step, class: 'num-edit' });
+      const inp = el('input', { type: 'number', value: get(), step, class: 'num-edit', inputmode: 'decimal' });
       num.replaceWith(inp); inp.focus(); inp.select();
       const done = () => { const v = parseFloat(inp.value); if (!isNaN(v)) { apply(v); settle(); } inp.replaceWith(num); };
       inp.addEventListener('blur', done); inp.addEventListener('keydown', (e) => e.key === 'Enter' && inp.blur());
@@ -108,9 +125,9 @@ export function dial(label, get, set, { snap = () => true } = {}) {
   const draw = () => {
     const g = c.getContext('2d'), a = (get() * Math.PI) / 180;
     g.clearRect(0, 0, S * 2, S * 2);
-    g.lineWidth = 4; g.strokeStyle = '#3a3a3a'; g.beginPath(); g.arc(S, S, S - 8, 0, Math.PI * 2); g.stroke();
-    g.strokeStyle = '#2d8ceb'; g.lineWidth = 6; g.beginPath(); g.moveTo(S, S); g.lineTo(S + Math.sin(a) * (S - 14), S - Math.cos(a) * (S - 14)); g.stroke();
-    g.fillStyle = '#2d8ceb'; g.beginPath(); g.arc(S, S, 6, 0, Math.PI * 2); g.fill();
+    g.lineWidth = 4; g.strokeStyle = '#33333d'; g.beginPath(); g.arc(S, S, S - 8, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = '#ff5d93'; g.lineWidth = 6; g.beginPath(); g.moveTo(S, S); g.lineTo(S + Math.sin(a) * (S - 14), S - Math.cos(a) * (S - 14)); g.stroke();
+    g.fillStyle = '#ff9a3c'; g.beginPath(); g.arc(S, S, 6, 0, Math.PI * 2); g.fill();
     num.textContent = Math.round(get()) + '°';
   };
   const at = (e) => {
@@ -144,8 +161,8 @@ const isOpen = (key, def) => (key in folds ? folds[key] : def);
 export function fold(key, title, def, note, ...kids) {
   const open = isOpen(key, def);
   const body = el('div', { class: 'fold-body' }, ...kids);
-  const head = el('h4', { class: 'fold-head' }, el('i', {}, '▸'), title, note ? el('small', {}, note) : null);
-  const sec = el('section', { class: 'sec fold' + (open ? ' open' : '') }, head, body);
+  const head = el('h4', { class: 'fold-head' }, secIcon(key), title, note ? el('small', {}, note) : el('small', {}), el('i', { class: 'chev' }, icon('chev', 14)));
+  const sec = el('section', { class: 'sec fold' + (open ? ' open' : ''), 'data-fold': key, 'data-title': title }, head, body);
   head.addEventListener('click', () => { const o = !sec.classList.contains('open'); sec.classList.toggle('open', o); folds[key] = o; saveFolds(); });
   return sec;
 }
@@ -155,9 +172,10 @@ export function more(key, ...kids) {
   const items = kids.flat().filter(Boolean); if (!items.length) return null;
   const open = isOpen('more:' + key, false);
   const body = el('div', { class: 'more-body' }, ...items);
-  const btn = el('button', { class: 'more-btn' }, open ? 'Less ▴' : 'More ▾');
+  const txt = el('span', {}, open ? 'Less' : 'More');
+  const btn = el('button', { class: 'more-btn' }, txt, icon('down', 13));
   const wrap = el('div', { class: 'more' + (open ? ' open' : '') }, btn, body);
-  btn.addEventListener('click', () => { const o = !wrap.classList.contains('open'); wrap.classList.toggle('open', o); btn.textContent = o ? 'Less ▴' : 'More ▾'; folds['more:' + key] = o; saveFolds(); });
+  btn.addEventListener('click', () => { const o = !wrap.classList.contains('open'); wrap.classList.toggle('open', o); txt.textContent = o ? 'Less' : 'More'; folds['more:' + key] = o; saveFolds(); });
   return wrap;
 }
 
@@ -169,15 +187,17 @@ export function choice(label, options, get, set) {
 }
 
 export const setFold = (key, open) => { folds[key] = open; saveFolds(); };
+export const foldOpen = isOpen;
 
 // One card in an object's effects stack: folds like a section, with on/off (◉) and remove (✕).
 export function fxCard(key, title, note, on, setOn, remove, ...kids) {
   const open = isOpen(key, true);
   const body = el('div', { class: 'fold-body' }, ...kids);
-  const head = el('h4', { class: 'fold-head' }, el('i', {}, '▸'), title, note ? el('small', {}, note) : el('small', {}),
-    el('button', { class: 'fx-on' + (on ? ' on' : ''), title: on ? 'Turn off (keeps the settings)' : 'Turn on', onclick: (e) => { e.stopPropagation(); commit(() => setOn(!on)); } }, on ? '◉' : '○'),
-    el('button', { class: 'fx-x', title: 'Remove effect', onclick: (e) => { e.stopPropagation(); commit(remove); } }, '✕'));
-  const sec = el('section', { class: 'sec fold fx' + (open ? ' open' : '') + (on ? '' : ' off') }, head, body);
+  const head = el('h4', { class: 'fold-head' }, el('b', { class: 'sic' }, icon('fx', 14)), title, note ? el('small', {}, note) : el('small', {}),
+    el('button', { class: 'fx-on' + (on ? ' on' : ''), title: on ? 'Turn off (keeps the settings)' : 'Turn on', onclick: (e) => { e.stopPropagation(); commit(() => setOn(!on)); } }, icon('power', 14)),
+    el('button', { class: 'fx-x', title: 'Remove effect', onclick: (e) => { e.stopPropagation(); commit(remove); } }, icon('x', 14)),
+    el('i', { class: 'chev' }, icon('chev', 14)));
+  const sec = el('section', { class: 'sec fold fx' + (open ? ' open' : '') + (on ? ' live' : ' off'), 'data-fold': key, 'data-title': title }, head, body);
   head.addEventListener('click', () => { const o = !sec.classList.contains('open'); sec.classList.toggle('open', o); folds[key] = o; saveFolds(); });
   return sec;
 }

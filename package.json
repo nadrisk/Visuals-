@@ -19,6 +19,7 @@
     "@mediabunny/aac-encoder": "^1.66.7",
     "earcut": "^3.2.4",
     "fflate": "^0.8.4",
+    "lucide": "^1.91.0",
     "mediabunny": "^1.66.7",
     "opentype.js": "^2.0.2"
   },

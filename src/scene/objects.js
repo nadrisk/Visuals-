@@ -557,7 +557,7 @@ export class Objects {
     const ids = new Set([id]); // a cluster highlights all its pieces
     if (this.project && id) for (const o of this.project.objects) if (o.cluster === id) ids.add(o.id);
     for (const [oid, n] of this.nodes) for (const m of [...n.meshes, ...(n.pieces || []).flatMap((P) => P.meshes)]) {
-      m.renderOutline = ids.has(oid); m.outlineColor = new Color3(0.18, 0.55, 0.92); m.outlineWidth = 0.012;
+      m.renderOutline = ids.has(oid); m.outlineColor = new Color3(1, 0.36, 0.58); m.outlineWidth = 0.012;
     }
   }
 }

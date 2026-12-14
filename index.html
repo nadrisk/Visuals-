@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#1d1d1d" />
+  <meta name="theme-color" content="#0e0e12" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icon.png" />
   <title>nadrisk studio</title>
@@ -14,42 +14,54 @@
 <body>
   <div id="app">
     <header id="topbar">
-      <div class="brand">nadrisk<span>studio</span><button id="proj-name" title="Projects"></button></div>
+      <div class="brand"><b class="logo"></b>nadrisk<span>studio</span><button id="proj-name" title="Projects"></button></div>
       <div class="top-actions">
-        <button id="btn-undo" title="Undo (⌘Z)">↶</button>
-        <button id="btn-redo" title="Redo (⇧⌘Z)">↷</button>
-        <button id="btn-menu" title="Project">☰</button>
+        <button id="btn-undo" data-icon="undo" title="Undo (⌘Z)"></button>
+        <button id="btn-redo" data-icon="redo" title="Redo (⇧⌘Z)"></button>
+        <button id="btn-help" data-icon="keyboard" class="desk" title="Keyboard shortcuts (?)"></button>
+        <button id="btn-menu" data-icon="menu" title="Projects"></button>
         <button id="btn-export" class="primary">Export</button>
       </div>
     </header>
     <main id="stage-wrap">
       <div id="viewport">
         <canvas id="render-canvas"></canvas>
-        <button id="btn-orbit" class="chip" title="Slow orbit preview">⟳ orbit</button>
+        <button id="btn-orbit" class="chip" data-icon="orbit" data-size="13" title="Slow orbit preview">orbit</button>
         <div id="draft-badge" hidden>draft preview</div>
-        <button id="btn-peek" class="chip" title="Render this frame in Hyperreal">✨ peek</button>
+        <div class="vchips">
+          <button id="btn-peek" class="chip" data-icon="sparkle" data-size="13" title="Render this frame in Hyperreal">peek</button>
+          <button id="btn-full" class="chip" data-icon="full" data-size="13" title="Full-screen preview (F)"></button>
+        </div>
+      </div>
+      <div id="present-ui" hidden>
+        <button id="pr-play" data-icon="play" data-size="22" title="Play / pause"></button>
+        <span id="pr-time"></span>
+        <button id="pr-exit" data-icon="unfull" data-size="20" title="Exit full screen (Esc)"></button>
       </div>
     </main>
     <div id="transport">
-      <button id="btn-start" title="Go to start">⏮</button>
-      <button id="btn-play" title="Play (Space)">▶</button>
+      <button id="btn-start" data-icon="start" title="Go to start (Home)"></button>
+      <button id="btn-play" class="playbtn" data-icon="play" title="Play (Space)"></button>
       <span id="time-label">0:00.0</span>
-      <button id="btn-song" title="Song, tempo and length">♪ Song</button>
+      <button id="btn-song" data-icon="music" data-size="14" title="Song, tempo and length">Song</button>
       <span class="grow"></span>
-      <button id="btn-prevcue" title="Previous cue (J)">◂◆</button>
-      <button id="btn-addcue" class="addcue" title="Add cue at playhead (M)">◆+</button>
-      <button id="btn-nextcue" title="Next cue (K)">◆▸</button>
+      <button id="btn-prevcue" data-icon="prev" title="Previous cue (J)"></button>
+      <button id="btn-addcue" class="addcue" data-icon="addcue" title="Add cue at playhead (M)"></button>
+      <button id="btn-nextcue" data-icon="next" title="Next cue (K)"></button>
+      <button id="btn-tl" data-icon="down" title="Show / hide the timeline (T)"></button>
     </div>
-    <div id="timeline-wrap"><canvas id="timeline"></canvas></div>
+    <div id="timeline-wrap"><div id="tl-grip" class="hgrip" title="Drag to resize"></div><canvas id="timeline"></canvas></div>
     <div id="side">
       <nav id="tabs">
-        <button data-tab="objects" class="active"><i>◆</i>Objects</button>
-        <button data-tab="look"><i>◧</i>Look</button>
-        <button data-tab="light"><i>✦</i>Light</button>
-        <button data-tab="camera"><i>◉</i>Camera</button>
-        <button data-tab="export"><i>⇪</i>Export</button>
+        <button data-tab="objects" data-icon="objects" class="active">Objects</button>
+        <button data-tab="look" data-icon="look">Look</button>
+        <button data-tab="light" data-icon="light">Light</button>
+        <button data-tab="camera" data-icon="camera">Camera</button>
+        <button data-tab="export" data-icon="export">Export</button>
       </nav>
       <section id="panel"></section>
+      <div id="sheet-grip" title="Drag up for more room"><b></b></div>
+      <div id="side-grip" class="vgrip" title="Drag to resize"></div>
     </div>
   </div>
   <div id="overlay" hidden></div>
