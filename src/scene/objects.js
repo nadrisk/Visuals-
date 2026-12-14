@@ -508,10 +508,34 @@ export class Objects {
   }
   ensureEchoes(o, n, E, units) {
     const N = Math.max(1, Math.min(8, E.count)), U = Math.min(units, Math.max(1, Math.floor(48 / N)));
-    const sig = [N, U, E.style, n.matPreset, n.mat ? n.mat.uniqueId : 'o', n.meshes.length].join('|');
+    const cut = n.pieces && n.pieces.length ? n.pieces : null; // sliced: the trail echoes the slices, not the whole object
+    const sig = [N, U, E.style, n.matPreset, n.mat ? n.mat.uniqueId : 'o', n.meshes.length, cut ? n.pieceSig : ''].join('|');
     if (n.echoSig === sig) return;
     this.clearEchoes(n);
     const ghost = E.style !== 'solid', echoes = [];
+    if (cut) {
+      const unitsOf = [...new Set(cut.map((P) => P.unit))];
+      for (let j = 0; j < N; j++) {
+        const node = new TransformNode(`${o.id}-echo${j}`, this.scene), list = [];
+        for (let u = 0; u < Math.min(U, unitsOf.length); u++) {
+          const un = new TransformNode(`${o.id}-e${j}-u${u}`, this.scene); un.parent = node; un.rotationQuaternion = null;
+          const parts = [], meshes = [];
+          for (const P of cut.filter((x) => x.unit === unitsOf[u])) {
+            const pn = new TransformNode(`${o.id}-e${j}-p${P.i}`, this.scene); pn.parent = un; pn.rotationQuaternion = new Quaternion();
+            for (const m of P.meshes) {
+              const cl = m.clone(`${m.name}-e${j}`, pn, true); // shares the slice's material, so it is cut the same way
+              cl.isPickable = false; cl.receiveShadows = !ghost; cl.renderOutline = false; cl.isVisible = true; meshes.push(cl);
+            }
+            parts.push({ node: pn, src: P.node });
+          }
+          list.push({ node: un, meshes, parts });
+        }
+        echoes.push({ node, units: list, mats: [], cut: true });
+      }
+      n.echoes = echoes; n.echoSig = sig; n.echoSolid = !ghost;
+      this.onChange();
+      return;
+    }
     for (let j = 0; j < N; j++) {
       const node = new TransformNode(`${o.id}-echo${j}`, this.scene), mats = new Map(), list = [];
       for (let u = 0; u < U; u++) {
@@ -555,6 +579,11 @@ export class Objects {
         const p = P[i];
         if (!p || !p.sz) { u.node.setEnabled(false); return; }
         place(u.node, { ...p, sz: p.sz * shrink, y: p.y - n.hy * p.sz * (1 - shrink) });
+        if (Ej.cut) {
+          for (const q of u.parts) { q.node.position.copyFrom(q.src.position); q.node.rotationQuaternion.copyFrom(q.src.rotationQuaternion); q.node.scaling.copyFrom(q.src.scaling); }
+          const a = E.style === 'solid' ? 1 : Math.max(0.03, 0.6 * Math.pow(w, 0.5 + 1.5 * (E.fade ?? 0.5)));
+          for (const m of u.meshes) m.visibility = a;
+        }
       });
       const col = loop ? along(loop, (j + 1) / (N + 1) + (E.tint || 0)) : n.col;
       const dv = D ? deformValues(project, o, tj, ctx, mj) : null, bv = bloomValues(o, tj, ctx, mj);

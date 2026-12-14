@@ -39,6 +39,7 @@ function enter(world, pl) {
   world.objects.setHighlight(null);
   eng.setHardwareScalingLevel(1);
   canvas.style.width = (pl.w * pl.ss) / (window.devicePixelRatio || 1) + 'px';
+  canvas.style.height = (pl.h * pl.ss) / (window.devicePixelRatio || 1) + 'px';
   eng.setSize(pl.w * pl.ss, pl.h * pl.ss);
   return () => {
     canvas.setAttribute('style', prev.style);
@@ -54,6 +55,10 @@ function surface(w, h) {
 }
 // Motion blur: average several moments inside a half-frame shutter (180°), centered on t.
 function draw(world, project, t, out, pl, blur = pl.blur) {
+  // the render size must stay exact for the whole export: anything that resized the canvas
+  // (a layout change, a rotated phone) would squash every frame after it
+  const eng = world.stage.engine, W = pl.w * pl.ss, H = pl.h * pl.ss;
+  if (eng.getRenderWidth() !== W || eng.getRenderHeight() !== H || eng.getHardwareScalingLevel() !== 1) { eng.setHardwareScalingLevel(1); eng.setSize(W, H); }
   for (let k = 0; k < blur; k++) {
     const tk = blur > 1 ? t + ((k + 0.5) / blur - 0.5) * (0.5 / pl.fps) : t;
     world.frame(project, Math.max(0, tk), pl.w / pl.h);

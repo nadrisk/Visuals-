@@ -306,7 +306,7 @@ function layout() {
   w = Math.max(40, w); h = Math.max(40, h);
   vp.style.width = Math.floor(w) + 'px'; vp.style.height = Math.floor(h) + 'px';
   vp.classList.toggle('tiny', w < 200 || h < 200); // no room for the chips
-  world.stage.engine.resize();
+  if (!exporting) world.stage.engine.resize(); // an export holds its own exact size
 }
 new ResizeObserver(() => layout()).observe($('#stage-wrap'));
 window.addEventListener('resize', () => { applyUi(); layout(); refreshPanel(); });
