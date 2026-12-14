@@ -70,7 +70,9 @@ export function makeMaterial(name, preset, scene) {
 }
 
 // Per-frame values. gloss 0..1 maps to a sensible roughness range for each surface.
-export function applySurface(m, mat) {
+export function applySurface(m, mat) { surfaceColors(m, mat); applyDetail(m, mat.detail); }
+// Color and gloss only (no detail map), also used for the pieces of a sliced object.
+export function surfaceColors(m, mat) {
   const col = Color3.FromHexString(mat.color), W = Color3.White();
   const g = mat.gloss ?? 0.5;
   switch (m.preset) {
@@ -89,7 +91,6 @@ export function applySurface(m, mat) {
     case 'neon': m.albedoColor = col.scale(0.1); m.emissiveColor = col.scale(0.6 + g * 3); m.roughness = 0.35; break;
     default: m.albedoColor = col; m.roughness = 0.15 + (1 - g) * 0.4; if (m.clearCoat.isEnabled) m.clearCoat.roughness = (1 - g) * 0.2; // gloss
   }
-  applyDetail(m, mat.detail);
 }
 
 // ---- Detail maps: tileable height fields painted on the CPU once, turned into normal maps ----

@@ -182,3 +182,4 @@ progress { width: 100%; accent-color: var(--accent); }
 .fxlist { display: grid; gap: 8px; }
 .fxitem { display: grid; grid-template-columns: 34px 1fr; align-items: center; text-align: left; background: var(--panel2); border: 1px solid var(--line2); border-radius: 8px; padding: 10px; cursor: pointer; color: var(--text); }
 .fxitem b { font-size: 20px; color: var(--accent2); font-weight: 400; } .fxitem span { font-size: 13px; } .fxitem small { grid-column: 2; color: var(--dim); font-size: 11px; }
+canvas.strip { width: 100%; height: 32px; display: block; background: #161616; border-radius: 4px; }

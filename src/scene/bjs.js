@@ -27,6 +27,7 @@ export { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.
 export { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline.js';
 export { PostProcess } from '@babylonjs/core/PostProcesses/postProcess.js';
 export { ShaderStore } from '@babylonjs/core/Engines/shaderStore.js';
+export { MaterialPluginBase } from '@babylonjs/core/Materials/materialPluginBase.js';
 export { SSAO2RenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/ssao2RenderingPipeline.js';
 export { FilesInputStore } from '@babylonjs/core/Misc/filesInputStore.js';
 export { ImportMeshAsync } from '@babylonjs/core/Loading/sceneLoader.js';

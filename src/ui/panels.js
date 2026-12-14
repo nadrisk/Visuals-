@@ -8,7 +8,8 @@ import { SETUPS, PLACES, PATHS, PATH_HINT, GLOWS as EMIT_GLOWS, MAX_EMITTERS, ne
 import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX } from '../scene/camera.js';
 import { audio, detectTempo } from '../core/audio.js';
 import { assetSet } from '../core/store.js';
-import { separate, MIN_FLOAT } from '../scene/objects.js';
+import { separate, MIN_FLOAT, sliceValues } from '../scene/objects.js';
+import { SLICE_DIRS, SLICE_COLORS, SLICE_STYLES, MAX_PIECES, PIECE_BUDGET, focusWeight, pieceColors, slicePalette } from '../scene/slice.js';
 import { SURFACES, GLOWS, DETAILS } from '../scene/materials.js';
 import { PALETTES, paletteFromImage, applyPalette, swatchCSS } from '../scene/palette.js';
 import { GRADES } from '../scene/stage.js';
@@ -92,7 +93,7 @@ export function objectsPanel(ctx) {
       D.kind === 'none' ? null : slider('Strength', () => D.strength, (v) => { D.strength = v; }, { min: 0, max: 1.5, step: 0.01 }))));
 
   out.push(el('div', { class: 'fxlabel' }, 'Effects'));
-  for (const f of o.fx) out.push(effectCard(o, f, sep));
+  for (const f of o.fx) out.push(effectCard(ctx, o, f, sep));
   out.push(btns(button('＋ Effect', () => effectSheet(ctx, o, sep))), arrangeAll);
   return out;
 }
@@ -127,8 +128,9 @@ function keyCtl(ctx, o, key, def, build) {
 }
 
 // ---- effects stack ----
-function effectCard(o, f, sep) {
+function effectCard(ctx, o, f, sep) {
   const on = (v) => { f.on = v; sep(); }, rm = () => { removeFx(o, f.type); sep(); };
+  if (f.type === 'slice') return sliceCard(ctx, o, f, on, rm);
   if (f.type === 'copies') {
     const A = o.array;
     return fxCard('fx:copies', 'Copies', `${label(ARRAYS, A.kind)} × ${A.count}`, f.on, on, rm,
@@ -153,6 +155,50 @@ function effectCard(o, f, sep) {
       act && fxOn(o, 'copies') ? more('motion', slider('Ripple', () => M.ripple, (v) => { M.ripple = v; }, { min: 0, max: 0.25, step: 0.005, unit: ' s' })) : null);
   }
   return null;
+}
+
+// Slice values that can be keyed with ◆ (absolute values).
+const SK = (k) => ({ base: (o) => o.slice[k], setBase: (o, v) => { o.slice[k] = v; }, toKey: (o, v) => v, fromKey: (o, v) => v, neutral: (o) => o.slice[k] });
+const FOCUS_LABEL = { layers: 'Bottom ↔ top', slices: 'Left ↔ right', wedges: 'Around' };
+function sliceCard(ctx, o, f, on, rm) {
+  const S = o.slice, units = fxOn(o, 'copies') ? Math.max(1, o.array.count) : 1;
+  const N = Math.max(2, Math.min(S.count, MAX_PIECES, Math.floor(PIECE_BUDGET / units)));
+  const K = (k, build) => keyCtl(ctx, o, 'slice.' + k, SK(k), build);
+  // live strip: one bar per piece, height = how far it comes apart right now
+  const strip = el('canvas', { class: 'strip', width: 480, height: 64 }), g = strip.getContext('2d');
+  const draw = () => {
+    if (!strip.isConnected) return;
+    const v = sliceValues(state.project, o, state.t, null, null), cols = pieceColors(S, N, o.material.color, slicePalette(state.project));
+    g.clearRect(0, 0, 480, 64);
+    const w = 480 / N;
+    for (let i = 0; i < N; i++) {
+      const a = Math.min(1, v.separate) * focusWeight((i + 0.5) / N, v.focus, v.reach);
+      g.fillStyle = cols[i] || o.material.color; g.globalAlpha = 0.35 + 0.65 * Math.min(1, a * 1.5 + 0.2);
+      const h = 10 + 50 * a; g.fillRect(i * w + 2, 62 - h, w - 4, h);
+    }
+    g.globalAlpha = 1; g.fillStyle = '#2d8ceb'; g.fillRect(((v.focus + 1) / 2) * 480 - 1.5, 0, 3, 64);
+  };
+  draw(); ctx.onTick(draw);
+  return fxCard('fx:slice', 'Slice', `${N} ${S.dir} · ${Math.round(S.separate * 100)}%`, f.on, on, rm,
+    seg(null, SLICE_DIRS, () => S.dir, (v) => { S.dir = v; }),
+    slider('Count', () => S.count, (v) => { S.count = Math.round(v); }, { min: 2, max: MAX_PIECES, step: 1 }),
+    N < S.count ? hint(`${N} pieces while it has copies (keeps it smooth).`) : null,
+    seg('Color', SLICE_COLORS, () => S.color, (v) => { S.color = v; }),
+    K('separate', (get, set) => slider('Separate', get, set, { min: 0, max: 1, step: 0.01 })),
+    row('', strip),
+    K('focus', (get, set) => slider('Focus', get, (v) => { if (S.reach >= 0.99) S.reach = 0.15; set(v); }, { min: -1, max: 1, step: 0.01 })),
+    slider('Reach', () => S.reach, (v) => { S.reach = v; }, { min: 0, max: 1, step: 0.01 }),
+    hint(`Focus: where it opens (${FOCUS_LABEL[S.dir].toLowerCase()}) · Reach: how wide.`),
+    more('slice',
+      seg('Style', SLICE_STYLES, () => S.style, (v) => { S.style = v; }),
+      slider('Float', () => S.float, (v) => { S.float = v; }, { min: 0, max: 1, step: 0.01 }),
+      K('shift', (get, set) => slider('Shift', get, set, { min: -1, max: 1, step: 0.01 })),
+      S.dir === 'wedges' ? null : slider('Twist', () => S.twist, (v) => { S.twist = v; }, { min: -180, max: 180, step: 1, unit: '°' }),
+      slider('Angle', () => S.angle, (v) => { S.angle = v; }, { min: -90, max: 90, step: 1, unit: '°' }),
+      slider('Seam', () => S.seam, (v) => { S.seam = v; }, { min: 0, max: 1, step: 0.01 }),
+      slider('Burst', () => S.burst, (v) => { S.burst = v; }, { min: 0, max: 1, step: 0.01 }),
+      S.burst > 0 ? seg('On', TRIGGERS, () => S.trigger, (v) => { S.trigger = v; }) : null,
+      S.style === 'explode' ? btns(button('🎲 Shuffle', () => commit(() => { S.seed = (S.seed % 9973) + 1; }))) : null));
 }
 
 function effectSheet(ctx, o, sep) {
@@ -437,7 +483,7 @@ function lfoSection() {
   const items = p.lfos.map((l, i) => {
     const known = targets.some(([v]) => v === l.target);
     return el('div', { class: 'embody' },
-      select(`LFO ${i + 1}`, known ? targets : [[l.target, '(removed)'], ...targets], () => l.target, (v) => { l.target = v; }),
+      select(`LFO ${i + 1}`, known ? targets : [[l.target, '(removed)'], ...targets], () => l.target, (v) => { l.target = v; }, { group: true }),
       choice(null, SHAPES, () => l.shape, (v) => { l.shape = v; }),
       wavePreview(l),
       l.sync ? choice('Cycle', RATES, () => l.beats, (v) => { l.beats = v; })

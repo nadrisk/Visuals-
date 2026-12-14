@@ -3,14 +3,17 @@
 // Placement: ground = sits exactly on the floor, float = hovers at a height that can never reach the floor. Objects only turn around the vertical axis, so these
 // rules are exact.
 import {
-  MeshBuilder, TransformNode, PBRMaterial, Color3, Vector3, Quaternion, Matrix, Texture, FilesInputStore, ImportMeshAsync, VertexBuffer,
+  MeshBuilder, TransformNode, PBRMaterial, Color3, Vector3, Quaternion, Matrix, Texture, FilesInputStore, ImportMeshAsync, VertexBuffer, Plane,
 } from './bjs.js';
 import { buildText, extrudeLoops, imageLoops } from './extrude.js';
-import { makeMaterial, applySurface } from './materials.js';
+import { makeMaterial, applySurface, surfaceColors } from './materials.js';
 import { assetGet } from '../core/store.js';
-import { arrayOffsets, keyState, reaction, swapState, spinAngle } from './motion.js';
+import { arrayOffsets, keyState, keyValue, reaction, swapState, spinAngle } from './motion.js';
 import { modV, modUp } from './lfo.js';
-import { activeArray, activeMotion } from './effects.js';
+import { activeArray, activeMotion, activeSlice } from './effects.js';
+import { sliceLayout, pieceMotion, pieceColors, slicePalette, SliceCapPlugin, MAX_PIECES, PIECE_BUDGET } from './slice.js';
+import { trig } from './rhythm.js';
+import { sortedCues } from './camera.js';
 
 const D2R = Math.PI / 180;
 // Model importers are only downloaded the first time a model is used.
@@ -76,7 +79,7 @@ export class Objects {
 
   casters() {
     const out = [];
-    for (const n of this.nodes.values()) { out.push(...n.meshes); for (const c of n.copies || []) out.push(...c.insts); } // copies cast their own shadows
+    for (const n of this.nodes.values()) { out.push(...n.meshes); for (const c of n.copies || []) out.push(...c.insts); for (const P of n.pieces || []) out.push(...P.meshes); } // copies and slices cast their own shadows
     return out;
   }
 
@@ -99,6 +102,7 @@ export class Objects {
   }
 
   dispose(n) {
+    this.clearPieces(n);
     this.clearCopies(n);
     n.root.dispose(false, true);
     if (n.mat) n.mat.dispose();
@@ -193,9 +197,10 @@ export class Objects {
     for (const o of project.objects) {
       if (o.hidden || (onlyId && o.id !== onlyId)) continue;
       const f = this.footprint(o);
-      x0 = Math.min(x0, o.x - f.r); x1 = Math.max(x1, o.x + f.r);
-      z0 = Math.min(z0, o.z - f.r); z1 = Math.max(z1, o.z + f.r);
-      y0 = Math.min(y0, f.y0); y1 = Math.max(y1, f.y1);
+      const S = activeSlice(o), sx = S ? sliceReach(project, o) : 0; // room for pieces that fly apart
+      x0 = Math.min(x0, o.x - f.r - sx * 1.6); x1 = Math.max(x1, o.x + f.r + sx * 1.6);
+      z0 = Math.min(z0, o.z - f.r - sx * 1.6); z1 = Math.max(z1, o.z + f.r + sx * 1.6);
+      y0 = Math.min(y0, f.y0); y1 = Math.max(y1, f.y1 + sx * 2);
     }
     if (x0 === Infinity) return { C: new Vector3(0, 0.5, 0), R: 1.2 };
     const C = new Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
@@ -258,14 +263,116 @@ export class Objects {
         c.node.position.set(px, f.base + k.lift + r.lift + q.y * grow + f.hy * k.size * r.size * show, pz);
       });
       if (n.mat) applySurface(n.mat, o.material);
+      const S = activeSlice(o);
+      if (S && !o.hidden) { this.ensurePieces(o, n, all.slice(0, offs.length)); this.placePieces(project, o, n, t, ctx, mods); } else if (n.pieces && n.pieces.length) this.clearPieces(n);
+    }
+  }
+
+  // ---- slice ----
+  showOriginals(n, on) {
+    for (const m of n.meshes) m.isVisible = on;
+    for (const c of n.copies || []) for (const i of c.insts) i.isVisible = on;
+  }
+  clearPieces(n) {
+    for (const P of n.pieces || []) {
+      P.node.dispose(false, false);
+      for (const m of P.mats) { m.bumpTexture = null; m.dispose(false, true); }
+    }
+    if (n.pieces && n.pieces.length) { this.showOriginals(n, true); this.onChange(); }
+    n.pieces = []; n.pieceSig = null;
+  }
+  // One clone of the object per piece (per copy), each with its own material to clip and color.
+  ensurePieces(o, n, units) {
+    const S = o.slice, N = Math.max(2, Math.min(S.count, MAX_PIECES, Math.floor(PIECE_BUDGET / units.length)));
+    const sig = [N, units.length, n.matPreset, n.mat ? n.mat.uniqueId : 'o', n.meshes.length, units.map((u) => u.node.uniqueId).join(',')].join('|');
+    if (n.pieceSig === sig) return;
+    this.clearPieces(n);
+    n.root.computeWorldMatrix(true);
+    const inv = n.root.getWorldMatrix().clone().invert();
+    const rel = n.meshes.map((m) => { m.computeWorldMatrix(true); return m.getWorldMatrix().multiply(inv); });
+    const pieces = [];
+    units.forEach((u, ui) => {
+      for (let i = 0; i < N; i++) {
+        const node = new TransformNode(`${o.id}-u${ui}-p${i}`, this.scene); node.parent = u.node; node.rotationQuaternion = new Quaternion();
+        const mats = new Map(), meshes = [];
+        n.meshes.forEach((m, j) => {
+          const cl = m.clone(`${m.name}-s${ui}-${i}`, null, true); cl.parent = node;
+          const sc = new Vector3(), q = new Quaternion(), tr = new Vector3(); rel[j].decompose(sc, q, tr);
+          cl.scaling = sc; cl.rotationQuaternion = q; cl.position = tr;
+          let cm = mats.get(m.material);
+          if (!cm) {
+            const src = m.material; cm = src.clone(src.name + '-slice');
+            if (cm.bumpTexture) { cm.bumpTexture.dispose(); cm.bumpTexture = null; }
+            cm.preset = src.preset; cm.src = src; cm.backFaceCulling = false; cm.cap = new SliceCapPlugin(cm);
+            mats.set(src, cm);
+          }
+          cl.material = cm; cl.metadata = m.metadata; cl.isPickable = true; cl.receiveShadows = true; cl.renderOutline = false; cl.isVisible = true;
+          meshes.push(cl);
+        });
+        pieces.push({ node, meshes, mats: [...mats.values()], unit: u, i });
+      }
+    });
+    n.pieces = pieces; n.pieceSig = sig; n.pieceN = N;
+    this.showOriginals(n, false);
+    this.onChange();
+  }
+  placePieces(project, o, n, t, ctx, mods) {
+    const S = o.slice, N = n.pieceN, L = sliceLayout(S, N, n.hx, n.hy, n.hz);
+    const v = sliceValues(project, o, t, ctx, mods);
+    const mot = pieceMotion(S, L, v, t), cols = pieceColors(S, N, o.material.color, slicePalette(project));
+    const D2 = Math.PI / 180;
+    for (const P of n.pieces) {
+      const p = L[P.i], m = mot[P.i], q = Quaternion.FromEulerAngles(m.rx * D2, m.ry * D2, m.rz * D2);
+      const c = p.wedge ? new Vector3(p.dir[0] * p.R * 0.5, 0, p.dir[2] * p.R * 0.5) : new Vector3(...p.axis.map((x) => (x * (p.lo + p.hi)) / 2));
+      const rc = c.applyRotationQuaternion(q); // turn each piece around its own middle
+      P.node.position.set(m.x + c.x - rc.x, m.y + c.y - rc.y, m.z + c.z - rc.z); P.node.rotationQuaternion.copyFrom(q);
+      P.unit.node.computeWorldMatrix(true); const W = P.node.computeWorldMatrix(true);
+      let a, b;
+      if (p.wedge) {
+        const g = S.seam * 0.04;
+        a = new Plane(Math.sin(p.a0), 0, -Math.cos(p.a0), g).transform(W);
+        b = new Plane(-Math.sin(p.a1), 0, Math.cos(p.a1), g).transform(W);
+      } else {
+        const g = S.seam * p.step * 0.25, n3 = p.axis;
+        const hi = P.i === N - 1 ? p.hi + 10 : p.hi - g, lo = P.i === 0 ? p.lo - 10 : p.lo + g;
+        a = new Plane(n3[0], n3[1], n3[2], -hi).transform(W);
+        b = new Plane(-n3[0], -n3[1], -n3[2], lo).transform(W);
+      }
+      const col = cols[P.i];
+      for (const cm of P.mats) {
+        cm.clipPlane3 = a; cm.clipPlane4 = b;
+        if (cm.preset && cm.src === n.mat) { surfaceColors(cm, { ...o.material, color: col || o.material.color }); cm.bumpTexture = n.mat.bumpTexture; }
+        else cm.albedoColor = col ? Color3.FromHexString(col) : cm.src.albedoColor;
+        cm.cap.color = Color3.FromHexString(col || o.material.color || '#cccccc').scale(0.82);
+      }
     }
   }
 
   setHighlight(id) {
-    for (const [oid, n] of this.nodes) for (const m of n.meshes) {
+    for (const [oid, n] of this.nodes) for (const m of [...n.meshes, ...(n.pieces || []).flatMap((P) => P.meshes)]) {
       m.renderOutline = oid === id; m.outlineColor = new Color3(0.18, 0.55, 0.92); m.outlineWidth = 0.012;
     }
   }
+}
+
+// Slice values at time t: keyed on cues, moved by LFOs, plus the beat burst.
+export function sliceValues(project, o, t, ctx, mods) {
+  const S = o.slice, cues = sortedCues(project), id = o.id;
+  const mv = (k) => (mods && mods[`obj.${id}.${k}`] ? mods[`obj.${id}.${k}`].v : 0);
+  let separate = keyValue(project, id, 'slice.separate', t, S.separate, cues) + mv('separate') * 0.5;
+  if (S.burst > 0 && ctx) { const h = trig(ctx, S.trigger, t, false); if (h.dt < 1e8) separate += S.burst * 0.8 * h.v * Math.exp(-h.dt / 0.22); }
+  return {
+    separate: Math.max(0, separate),
+    focus: Math.max(-1, Math.min(1, keyValue(project, id, 'slice.focus', t, S.focus, cues) + mv('focus'))),
+    reach: S.reach,
+    shift: keyValue(project, id, 'slice.shift', t, S.shift, cues) + mv('shift') * 0.5,
+  };
+}
+// The most a sliced object spreads (for camera framing), in world units.
+function sliceReach(project, o) {
+  const S = o.slice; let m = S.separate + S.burst * 0.8;
+  for (const c of project.cues) { const k = c.objs && c.objs[o.id]; if (k && 'slice.separate' in k) m = Math.max(m, k['slice.separate'] + S.burst * 0.8); }
+  return Math.min(2, m) * o.size;
 }
 
 // Height of an object's lowest point.

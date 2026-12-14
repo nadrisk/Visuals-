@@ -49,6 +49,7 @@ export function lfoTargets(project) {
   ];
   for (const o of project.objects) {
     out.push([`obj.${o.id}.turn`, `${o.name} · turn (±180°)`], [`obj.${o.id}.size`, `${o.name} · size`], [`obj.${o.id}.lift`, `${o.name} · lift`]);
+    if ((o.fx || []).some((f) => f.type === 'slice')) out.push([`obj.${o.id}.separate`, `${o.name} · slice separate`], [`obj.${o.id}.focus`, `${o.name} · slice focus (sweeps along)`], [`obj.${o.id}.shift`, `${o.name} · slice shift`]);
   }
   (project.emitters || []).forEach((e, i) => {
     out.push([`em.${i}.power`, `Emitter ${i + 1} · brightness`], [`em.${i}.angle`, `Emitter ${i + 1} · position (±180°)`]);

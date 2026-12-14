@@ -80,8 +80,16 @@ export function toggle(label, get, set) {
   return row(label, inp);
 }
 
-export function select(label, options, get, set) {
-  const s = el('select', {}, ...options.map(([v, t]) => el('option', { value: v, selected: v === get() }, t)));
+// Options whose text reads "Group · item" are grouped under their group when group is on.
+export function select(label, options, get, set, { group = false } = {}) {
+  const opt = ([v, t]) => el('option', { value: v, selected: v === get() }, group && t.includes(' · ') ? t.split(' · ').slice(1).join(' · ') : t);
+  let kids = options.map(opt);
+  if (group) {
+    const groups = new Map();
+    for (const o of options) { const g = o[1].includes(' · ') ? o[1].split(' · ')[0] : ''; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(o); }
+    kids = [...groups].map(([g, list]) => (g ? el('optgroup', { label: g }, ...list.map(opt)) : list.map(opt)));
+  }
+  const s = el('select', {}, ...kids.flat());
   s.addEventListener('change', () => commit(() => set(s.value)));
   return row(label, s);
 }
