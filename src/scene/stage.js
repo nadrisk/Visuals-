@@ -4,6 +4,7 @@ import {
   EquiRectangularCubeTexture, MirrorTexture, Plane, DefaultRenderingPipeline, SSAO2RenderingPipeline,
   ImageProcessingConfiguration, FreeCamera, ColorCurves, PostProcess, ShaderStore, RenderTargetTexture, PassPostProcess, ProceduralTexture,
 } from './bjs.js';
+import { buildPano, panoColors, drawBlurred, revolve, domeProfile, roomProfile, ROOM_EYE, PANO_W, PANO_H } from './backdrop.js';
 import { assetGet } from '../core/store.js';
 
 const hex = (h) => Color3.FromHexString(h || '#000000');
@@ -275,6 +276,7 @@ export class Stage {
 
   // Reflection environment: a painted studio (gradient + soft boxes) matching the light mood.
   buildEnv(spec) {
+    if (this.envOverride) return; // the background image is the environment
     const sig = JSON.stringify(spec);
     if (sig === this.envSig) return; this.envSig = sig;
     const W = 1024, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H;
@@ -302,7 +304,7 @@ export class Stage {
       if (old) old.dispose();
     });
   }
-  rotateEnv(rad) { this.envRot = rad; if (this.env) this.env.rotationY = rad; }
+  rotateEnv(rad) { this.envRot = rad; if (this.env && !this.envOverride) this.env.rotationY = rad; }
 
   syncWorld(w, t = 0) {
     this.syncPaint(w, t);
@@ -333,26 +335,96 @@ export class Stage {
     P.setColor3('c0', hex(cols[0])); P.setColor3('c1', hex(cols[1])); P.setColor3('c2', hex(cols[2])); P.setColor3('c3', hex(cols[3]));
   }
 
-  // Background image: loaded once from the project's files, cropped to fill the frame.
+  // Background image: loaded once from the project's files and turned into a panorama that builds
+  // a place around the objects (see backdrop.js).
   syncBgImage(w) {
     const want = w.bg === 'image' && w.bgImage ? w.bgImage : null;
     if (want !== this.bgImageId) {
-      this.bgImageId = want;
-      if (this.bgImage) { this.bgImage.dispose(); this.bgImage = null; }
+      this.bgImageId = want; this.img = null; this.pano = null; this.imgCols = null; this.panoSig = '';
+      if (this.imgEnv) { if (this.scene.environmentTexture === this.imgEnv) this.scene.environmentTexture = this.env; this.imgEnv.dispose(); this.imgEnv = null; }
       if (want) assetGet(want).then((a) => {
         if (!a || this.bgImageId !== want) return;
-        const url = URL.createObjectURL(a.files[0].blob);
-        const t = new Texture(url, this.scene, true, true, Texture.TRILINEAR_SAMPLINGMODE, () => { URL.revokeObjectURL(url); this.bgImage = t; });
-        t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
+        const url = URL.createObjectURL(a.files[0].blob), im = new Image();
+        im.onload = () => {
+          URL.revokeObjectURL(url); if (this.bgImageId !== want) return;
+          this.img = im; this.pano = buildPano(im); this.imgCols = panoColors(this.pano); this.panoSig = '';
+          const env = new EquiRectangularCubeTexture(this.pano.toDataURL('image/jpeg', 0.9), this.scene, 256, false, true, () => {
+            if (this.bgImageId !== want) { env.dispose(); return; }
+            env.lodGenerationScale = 0.8; this.imgEnv = env; if (this.envOverride) this.scene.environmentTexture = env;
+          });
+        };
+        im.src = url;
       });
     }
-    const L = this.bgLayer, img = want && this.bgImage;
-    L.texture = img || (this.paintOn ? this.paint : this.bgTex);
+    const img = want && this.img, build = img ? w.bgBuild || 'surround' : null;
+    this.imgBuild = build;
     if (img) {
-      const s = img.getSize(), ia = s.width / s.height, va = this.engine.getAspectRatio(this.camera);
-      if (va > ia) { L.scale.set(1, ia / va); L.offset.set(0, (1 - ia / va) / 2); } else { L.scale.set(va / ia, 1); L.offset.set((1 - va / ia) / 2, 0); }
-      const d = w.bgDim ?? 1; L.color.set(d, d, d, 1);
-    } else { L.scale.set(1, 1); L.offset.set(0, 0); L.color.set(1, 1, 1, 1); }
+      const blur = w.bgBlur ?? 0.15, sig = build + '|' + blur.toFixed(2);
+      if (sig !== this.panoSig) {
+        this.panoSig = sig;
+        if (build === 'flat') {
+          const k = Math.min(1, 1024 / Math.max(img.width, img.height)), fw = Math.round(img.width * k), fh = Math.round(img.height * k);
+          if (!this.flatTex || this.flatTex.getSize().width !== fw || this.flatTex.getSize().height !== fh) {
+            if (this.flatTex) this.flatTex.dispose();
+            this.flatTex = new DynamicTexture('bgFlat', { width: fw, height: fh }, this.scene, true); this.flatTex.wrapU = this.flatTex.wrapV = Texture.CLAMP_ADDRESSMODE;
+          }
+          drawBlurred(this.flatTex.getContext(), img, fw, fh, blur); this.flatTex.update();
+        } else {
+          if (!this.panoTex) { this.panoTex = new DynamicTexture('bgPano', { width: PANO_W, height: PANO_H }, this.scene, true); this.panoTex.wrapV = Texture.CLAMP_ADDRESSMODE; }
+          drawBlurred(this.panoTex.getContext(), this.pano, PANO_W, PANO_H, blur); this.panoTex.update();
+        }
+      }
+    }
+    // the image lights the scene: reflections and ambient color come from it
+    const envOn = !!img && w.bgLight !== false;
+    if (envOn !== this.envOverride) { this.envOverride = envOn; this.envSig = ''; }
+    if (envOn && this.imgEnv) this.scene.environmentTexture = this.imgEnv;
+    else if (!envOn && this.env && this.scene.environmentTexture !== this.env) this.scene.environmentTexture = this.env;
+    const dome = build === 'surround', room = build === 'backdrop';
+    if (dome && !this.dome) {
+      const m = (this.dome = revolve('bgDome', this.scene, domeProfile(), 0, 64));
+      m.scaling.setAll(400); m.infiniteDistance = true; m.applyFog = false;
+      // unlit: the picture shows as it is (its color times the brightness)
+      const mt = new PBRMaterial('bgDomeM', this.scene); mt.unlit = true; mt.backFaceCulling = false; mt.fogEnabled = false;
+      mt.albedoTexture = this.panoTex; mt.albedoColor = new Color3(1, 1, 1); m.material = mt;
+    }
+    if (room && !this.room) {
+      const m = (this.room = revolve('bgRoom', this.scene, roomProfile(), ROOM_EYE, 96));
+      const mt = new PBRMaterial('bgRoomM', this.scene); mt.metallic = 0; mt.roughness = 1; mt.backFaceCulling = false; mt.environmentIntensity = 0;
+      mt.albedoTexture = this.panoTex; mt.emissiveTexture = this.panoTex; mt.albedoColor = new Color3(0.5, 0.5, 0.5);
+      m.material = mt; m.receiveShadows = true;
+    }
+    if (this.dome) this.dome.setEnabled(dome);
+    if (this.room) this.room.setEnabled(room);
+    if (this.floor) this.floor.setEnabled(!room);
+    const L = this.bgLayer;
+    L.isEnabled = !dome && !room;
+    L.texture = build === 'flat' && this.flatTex ? this.flatTex : this.paintOn ? this.paint : this.bgTex;
+    if (build !== 'flat') { L.scale.set(1, 1); L.offset.set(0, 0); L.color.set(1, 1, 1, 1); }
+  }
+
+  // Place and animate the image background for this frame: b = scene bounds, kick = 0..1 envelope.
+  syncBackdrop(w, b, t, kick) {
+    const build = this.imgBuild; if (!build) return;
+    const D2R = Math.PI / 180, rot = ((w.bgTurn || 0) + (w.bgDrift || 0) * t) * D2R;
+    const d = (w.bgDim ?? 1) * (1 + (w.bgPulse || 0) * kick * 0.8);
+    if (build === 'flat') {
+      const img = this.img, ia = img.width / img.height, va = this.engine.getAspectRatio(this.camera), L = this.bgLayer;
+      const z = 1 / (1 + (w.bgPulse || 0) * kick * 0.12 + ((w.bgDrift || 0) ? 0.08 : 0)); // fill the frame (crop, never bars), zoom on the kick
+      let sx = 1, sy = 1; if (va > ia) sy = ia / va; else sx = va / ia;
+      sx *= z; sy *= z;
+      const pan = (w.bgDrift || 0) ? Math.sin(t * (w.bgDrift || 0) * 0.02) : 0;
+      L.scale.set(sx, sy); L.offset.set((1 - sx) / 2 + pan * (1 - sx) / 2, (1 - sy) / 2);
+      L.color.set(d, d, d, 1);
+      return;
+    }
+    if (this.imgEnv) this.imgEnv.rotationY = -rot;
+    if (build === 'surround' && this.dome) { this.dome.rotation.y = rot; this.dome.material.albedoColor.set(d, d, d); }
+    if (build === 'backdrop' && this.room) {
+      const R = Math.max(6, b.R * 7);
+      this.room.position.set(b.C.x, 0, b.C.z); this.room.scaling.setAll(R); this.room.rotation.y = rot;
+      this.room.material.emissiveColor = new Color3(0.75 * d, 0.75 * d, 0.75 * d);
+    }
   }
 
   // Final color grade on top of the mood: exposure, contrast, saturation, warmth, vignette, grain.

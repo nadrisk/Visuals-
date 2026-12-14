@@ -8,6 +8,7 @@ export { Vector2, Vector3, Quaternion, Matrix } from '@babylonjs/core/Maths/math
 export { Plane } from '@babylonjs/core/Maths/math.plane.js';
 export { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder.js';
 export { Mesh } from '@babylonjs/core/Meshes/mesh.js';
+export { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData.js';
 export { TransformNode } from '@babylonjs/core/Meshes/transformNode.js';
 export { VertexBuffer } from '@babylonjs/core/Meshes/buffer.js';
 export { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial.js';

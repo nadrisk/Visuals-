@@ -6,6 +6,7 @@ import { floorPad } from './floorpad.js';
 import { state, commit, live, settle, quiet, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
 import { RHYTHMS, RHYTHM_HINT, TRIGGERS, EVENT_TYPES, POSITIONS } from '../scene/rhythm.js';
 import { SETUPS, PLACES, PATHS, PATH_HINT, GLOWS as EMIT_GLOWS, MAX_EMITTERS, newEmitter } from '../scene/emitters.js';
+import { BUILDS, BUILD_HINT } from '../scene/backdrop.js';
 import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX, GLITCHES, GLITCH_HINT, LAYERS, LAYER_HINT, MOSH_DIRS, MOSH_BLOCKS, MOSH_RESETS, KSPINS, SYNCED, CYCLES, CYCLE_HINT, DIRS, VSTYLES, AUTO_STYLES, AUTO_HINT } from '../scene/camera.js';
 import { audio, detectTempo } from '../core/audio.js';
 import { assetSet } from '../core/store.js';
@@ -706,7 +707,7 @@ export function lookPanel(ctx) {
     w.bg === 'image' ? fileButton(w.bgImage ? 'Replace image…' : 'Choose image…', 'image/*', false, async (files) => {
       const id = await storeAsset(files); commit(() => { w.bgImage = id; });
     }, 'big') : null,
-    w.bg === 'image' && w.bgImage ? slider('Brightness', () => w.bgDim, (v) => { w.bgDim = v; }, { min: 0, max: 1.5, step: 0.01 }) : null));
+    ...(w.bg === 'image' && w.bgImage ? imageBgControls(p, w) : [])));
   out.push(fold('floor', 'Floor', true, null,
     seg(null, [['none', 'None'], ['gloss', 'Gloss'], ['matte', 'Matte'], ['mirror', 'Mirror'], ['cyc', 'Cyc']], () => w.floor, (v) => { w.floor = v; }),
     w.floor === 'none' ? null : color('Floor color', () => w.floorColor, (v) => { w.floorColor = v; })));
@@ -897,6 +898,25 @@ function moveControls(c) {
     !free && c.move === 'vertigo' ? slider('Depth', () => c.depth, (v) => { c.depth = v; }, { min: 0, max: 1, step: 0.01 }) : null,
     !free && c.move === 'vertigo' ? seg('Style', VSTYLES, () => c.vstyle || 'breathe', (v) => { c.vstyle = v; }) : null,
     free ? hint('Free: its own speed, not tied to the song.') : hint(CYCLE_HINT[c.move] + ' Bars follow the song tempo.'),
+  ];
+}
+
+// Image background: how it is built around the scene, how it lights it, how it moves.
+function imageBgControls(p, w) {
+  const b = w.bgBuild || 'surround';
+  return [
+    seg('Build as', BUILDS, () => b, (v) => { w.bgBuild = v; }),
+    hint(BUILD_HINT[b]),
+    slider('Brightness', () => w.bgDim ?? 1, (v) => { w.bgDim = v; }, { min: 0, max: 1.5, step: 0.01, def: 1 }),
+    slider('Blur', () => w.bgBlur ?? 0.15, (v) => { w.bgBlur = v; }, { min: 0, max: 1, step: 0.01, def: 0.15 }),
+    toggle('Light from image', () => w.bgLight !== false, (v) => { w.bgLight = v; }),
+    more('bgimg',
+      b === 'flat' ? null : dial('Turn', () => w.bgTurn || 0, (v) => { w.bgTurn = v; }),
+      slider(b === 'flat' ? 'Drift' : 'Spin', () => w.bgDrift || 0, (v) => { w.bgDrift = v; }, { min: b === 'flat' ? 0 : -20, max: 20, step: 0.1, unit: b === 'flat' ? '' : '°/s', def: 0 }),
+      slider('Pulse on kick', () => w.bgPulse || 0, (v) => { w.bgPulse = v; }, { min: 0, max: 1, step: 0.01, def: 0 }),
+      slider('Haze', () => p.rig.haze, (v) => { p.rig.haze = v; }, { min: 0, max: 1, step: 0.01, def: 0 }),
+      b === 'backdrop' ? null : toggle('Floor matches the image', () => w.bgFloor !== false, (v) => { w.bgFloor = v; }),
+      hint('Light from image: shiny objects reflect the picture and take on its colors. Haze melts the floor into the picture.')),
   ];
 }
 
