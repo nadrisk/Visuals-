@@ -27,9 +27,17 @@ export const SURFACES = {
 export const GLOWS = new Set(['neon']);
 
 export const DETAILS = [
-  ['none', 'None'], ['grain', 'Grain'], ['ribbed', 'Ribbed'], ['hammered', 'Hammered'],
-  ['tiles', 'Tiles'], ['flow', 'Flow'], ['speckle', 'Speckle'],
+  ['none', 'None'], ['spikes', 'Spikes'], ['studs', 'Studs'], ['scales', 'Scales'], ['stripes', 'Stripes'], ['moire', 'Moiré lines'],
+  ['grain', 'Grain'], ['ribbed', 'Ribbed'], ['hammered', 'Hammered'], ['tiles', 'Tiles'], ['flow', 'Flow'], ['speckle', 'Speckle'],
 ];
+export const DETAIL_HINT = {
+  spikes: 'Thorns grow out of the surface. Smooth shapes show them best.',
+  studs: 'Round nubs all over, like a toy or a sea creature.',
+  scales: 'Overlapping snake scales. Try it with Oil slick or Iridescent.',
+  stripes: 'Candy stripes in a second color.',
+  moire: 'Fine wavy lines that shimmer as it moves, like the feathers in Zawada collages.',
+};
+export const DETAIL_KIND = { spikes: '3d', studs: '3d', stripes: 'paint', moire: 'paint' };
 export const defaultDetail = () => ({ kind: 'none', scale: 4, strength: 0.6 });
 
 export function makeMaterial(name, preset, scene) {
@@ -137,6 +145,14 @@ const HEIGHT = {
   },
   tiles: (u, v) => { const g = 8, fx = (u * g) % 1, fy = (v * g) % 1, e = Math.min(fx, 1 - fx, fy, 1 - fy); return Math.min(1, e / 0.12); },
   flow: (u, v) => 0.5 + 0.5 * Math.sin((u + fbm(u, v, 4, 4, 3) * 0.6) * Math.PI * 2 * 5),
+  scales: (u, v) => { // rows of overlapping round scales, each one sloping down to its edge
+    const g = 9, y = v * g, j = Math.floor(y); let h = 0;
+    for (const r of [j, j + 1]) {
+      const off = (r % 2) * 0.5, x = u * g - off, i = Math.round(x), dx = x - i, dy = (y - r) * 1.15 + 0.15, d = Math.hypot(dx, dy);
+      if (d < 0.62) h = Math.max(h, 0.25 + 0.75 * (1 - d / 0.62) * (0.6 + 0.4 * (1 - dy)));
+    }
+    return Math.min(1, h);
+  },
   speckle: (u, v) => (fbm(u, v, 64, 1, 5) > 0.72 ? 1 : 0) * 0.8 + fbm(u, v, 16, 2, 11) * 0.2,
 };
 
@@ -146,7 +162,7 @@ function detailUrl(kind) {
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) h[y * N + x] = HEIGHT[kind](x / N, y / N);
   const c = document.createElement('canvas'); c.width = c.height = N;
   const g = c.getContext('2d'), img = g.createImageData(N, N), at = (x, y) => h[((y + N) % N) * N + ((x + N) % N)];
-  const k = { grain: 8, speckle: 6, ribbed: 5, hammered: 10, tiles: 4, flow: 9 }[kind] || 6;
+  const k = { grain: 8, speckle: 6, ribbed: 5, hammered: 10, tiles: 4, flow: 9, scales: 9 }[kind] || 6;
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const dx = (at(x + 1, y) - at(x - 1, y)) * k, dy = (at(x, y + 1) - at(x, y - 1)) * k, l = Math.hypot(dx, dy, 1), i = (y * N + x) * 4;
     img.data[i] = (-dx / l * 0.5 + 0.5) * 255; img.data[i + 1] = (dy / l * 0.5 + 0.5) * 255; img.data[i + 2] = (1 / l * 0.5 + 0.5) * 255; img.data[i + 3] = 255;

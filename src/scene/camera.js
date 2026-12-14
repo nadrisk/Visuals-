@@ -58,13 +58,24 @@ export const DIRS = {
   endless: [[1, 'Zoom in'], [-1, 'Zoom out']], vertigo: [[1, 'Stretch'], [-1, 'Squeeze']],
 };
 export const VSTYLES = [['breathe', 'Breathe'], ['snap', 'Snap back']];
-export const defaultFx = () => ({ on: 'kick', zoom: 0, roll: 0, shake: 0, cuts: 0, glitch: 'none', gamt: 0.5 });
-export const GLITCHES = [['none', 'None'], ['kaleido', 'Kaleido'], ['smear', 'Smear'], ['slit', 'Slit-scan']];
+export const defaultFx = () => ({
+  on: 'kick', zoom: 0, roll: 0, shake: 0, cuts: 0,
+  glitch: 'none', gamt: 0.6, layer: 'behind', block: 16, dir: 'right', reset: 'bar', seg: 6, kspin: 4, kzoom: 1,
+});
+export const GLITCHES = [['none', 'None'], ['mosh', 'Datamosh'], ['kaleido', 'Kaleido']];
 export const GLITCH_HINT = {
-  kaleido: 'A turning kaleidoscope. Amount adds mirrors.',
-  smear: 'Rows tear and smear sideways, re-cut on every hit.',
-  slit: 'Stretches a moving slit of the picture into streaks.',
+  mosh: 'Codec glitch: blocks keep moving while the picture under them changes, so everything smears and bleeds until it resets.',
+  kaleido: 'Mirrors the picture into a turning kaleidoscope.',
 };
+export const LAYERS = [['behind', 'Behind object'], ['front', 'In front']];
+export const LAYER_HINT = {
+  behind: 'The objects stay sharp; the effect is made from them and fills the background.',
+  front: 'The effect covers the whole picture.',
+};
+export const MOSH_DIRS = [['right', '→'], ['left', '←'], ['up', '↑'], ['down', '↓'], ['swirl', '↻ Swirl'], ['burst', '✸ Burst']];
+export const MOSH_BLOCKS = [[8, 'Fine'], [16, 'Medium'], [32, 'Chunky']];
+export const MOSH_RESETS = [['beat', 'Beat'], ['bar', 'Bar'], ['cue', 'Cue only'], ['never', 'Never']];
+export const KSPINS = [[0, 'Off'], [1, '1 bar'], [2, '2'], [4, '4'], [8, '8']];
 export const STUTTERS = [[0, 'Off'], [12, '12 fps'], [8, '8 fps'], [6, '6 fps']];
 
 export function newCue(t, v = {}) {
@@ -79,6 +90,7 @@ export function upgradeCue(c) {
   c.roll = c.roll || 0; c.tilt = c.tilt || 0; c.move = c.move || 'none'; c.speed = c.speed ?? 1; c.stutter = c.stutter || 0;
   c.bars = c.bars ?? 0; c.dir = c.dir || 1; c.depth = c.depth ?? 0.6; c.vstyle = c.vstyle || 'breathe';
   c.fx = { ...defaultFx(), ...c.fx };
+  if (c.fx.glitch === 'smear' || c.fx.glitch === 'slit') c.fx.glitch = 'mosh'; // older glitches
   return c;
 }
 
@@ -244,7 +256,7 @@ function fxMods(fx, t, ctx, safe, m) {
 export function placeCamera(cam, project, objects, t, aspect, duration, ctx = null, safe = true, mods = null) {
   const st = cameraState(project, objects, t, duration, aspect);
   let cx, cy, cz, R, az, elev, d, fov, fit, fish = 0, roll = 0, tilt = 0, push = 1, guard = true;
-  const m = { az: 0, elev: 0, dist: 1, fov: 1, roll: 0, yaw: 0, pitch: 0, shake: 0, fov0: 45, loop: 0, loopAmt: 0, glitch: 'none', gamt: 0, gseed: 0 };
+  const m = { az: 0, elev: 0, dist: 1, fov: 1, roll: 0, yaw: 0, pitch: 0, shake: 0, fov0: 45, loop: 0, loopAmt: 0, glitch: 'none', gamt: 0, gseed: 0, g: null };
   if (st) {
     [cx, cy, cz, R, az, elev, d, fov, fit, fish, roll, tilt] = st.s; push = st.push; guard = push > 0.99;
     const cues = sortedCues(project);
@@ -263,7 +275,15 @@ export function placeCamera(cam, project, objects, t, aspect, duration, ctx = nu
       const F = c.fx || {};
       if (F.glitch && F.glitch !== 'none' && F.gamt > 0) {
         const hh = ctx ? trig(ctx, F.on, t, false) : { dt: 1e9, k: 0 }, env = hh.dt < 1e8 ? hh.v * Math.exp(-hh.dt / 0.2) : 0;
-        m.glitch = F.glitch; m.gamt = Math.min(1, F.gamt * (0.75 + 0.5 * env)); m.gseed = (hh.k || 0) + Math.floor(t * 8) * 0.37;
+        const bar = (60 / ((ctx && ctx.bpm) || 120)) * 4, off = (ctx && ctx.offset) || 0;
+        m.glitch = F.glitch === 'mosh' || F.glitch === 'kaleido' ? F.glitch : 'mosh';
+        m.gamt = Math.min(1, F.gamt * (0.8 + 0.4 * env)); m.gseed = hh.k || 0;
+        // datamosh resets: a new key counts as a clean frame
+        const rk = F.reset === 'never' ? 'n' : F.reset === 'cue' ? 'c' + i : 'c' + i + ':' + (ctx ? trig(ctx, F.reset, t, false).k : 0);
+        m.g = {
+          layer: F.layer === 'front' ? 1 : 0, block: F.block || 16, dir: F.dir || 'right', resetKey: rk,
+          seg: Math.round(F.seg || 6), kzoom: F.kzoom || 1, spin: F.kspin > 0 ? ((t - off) / (F.kspin * bar)) * Math.PI * 2 : 0,
+        };
       }
     }
   } else {
@@ -289,7 +309,7 @@ export function placeCamera(cam, project, objects, t, aspect, duration, ctx = nu
   }
   cam.fov = fov * D2R;
   cam.fish = Math.max(0, Math.min(1, fish)); cam.fishTan = fishTan(fov, aspect);
-  cam.fx = { loop: m.loop, loopAmt: m.loopAmt, glitch: m.glitch, gamt: m.gamt, seed: m.gseed, t };
+  cam.fx = { loop: m.loop, loopAmt: m.loopAmt, glitch: m.glitch, gamt: m.gamt, seed: m.gseed, g: m.g, t };
   const a = az * D2R, e = elev * D2R;
   const C = new Vector3(cx, cy, cz);
   const pos = new Vector3(cx + Math.sin(a) * Math.cos(e) * dist, cy + Math.sin(e) * dist, cz - Math.cos(a) * Math.cos(e) * dist);

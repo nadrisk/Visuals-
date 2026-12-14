@@ -2,7 +2,7 @@
 import {
   Engine, Scene, Color3, Color4, Vector3, MeshBuilder, PBRMaterial, DynamicTexture, Layer, Texture,
   EquiRectangularCubeTexture, MirrorTexture, Plane, DefaultRenderingPipeline, SSAO2RenderingPipeline,
-  ImageProcessingConfiguration, FreeCamera, ColorCurves, PostProcess, ShaderStore,
+  ImageProcessingConfiguration, FreeCamera, ColorCurves, PostProcess, ShaderStore, RenderTargetTexture, PassPostProcess,
 } from './bjs.js';
 import { assetGet } from '../core/store.js';
 
@@ -28,49 +28,66 @@ void main(void) {
 // Endless zoom and glitch, in one pass that only runs while needed.
 // Endless zoom: four copies of the picture at sizes spread over a wide range, each growing and
 // fading so that one replaces the next: the zoom never runs out.
+// Datamosh: each block of the picture is pushed along its own motion vector, reading from the
+// previous output (histSampler), and only a few blocks refresh each frame, like a codec that lost
+// its keyframes. Kaleido: mirrored wedges. In "behind" mode the objects (maskSampler: the objects
+// rendered alone) stay sharp on top, and the effect is made from them.
 ShaderStore.ShadersStore.lensfxFragmentShader = `
 precision highp float;
 varying vec2 vUV;
-uniform sampler2D textureSampler;
-uniform float zPhase, zAmt, gKind, gAmt, gSeed, uT, aspect;
-float hash(float x, float s) { return fract(sin(x * 127.1 + s * 311.7) * 43758.5453); }
+uniform sampler2D textureSampler, histSampler, maskSampler;
+uniform float zPhase, zAmt, gKind, gAmt, gSeed, uT, aspect, gLayer, kSeg, kSpin, kZoom, mBlock, mDir, mReset, mDt, mFrame;
+uniform vec2 res;
+float hash(vec2 p, float s) { return fract(sin(dot(p, vec2(127.1, 311.7)) + s * 74.7) * 43758.5453); }
 vec2 mirror(vec2 u) { return 1.0 - abs(1.0 - mod(abs(u), 2.0)); }
-void main(void) {
-  vec2 uv = vUV; vec2 off = vec2(0.0);
-  if (gKind > 0.5 && gKind < 1.5) {
-    vec2 p = uv - 0.5; p.x *= aspect;
-    float r = length(p), a = atan(p.y, p.x) + uT * 0.15, n = floor(mix(3.0, 9.0, gAmt)), seg = 6.28318 / n;
-    a = mod(a, seg); a = abs(a - seg * 0.5);
-    p = vec2(cos(a), sin(a)) * r; p.x /= aspect; uv = mirror(p + 0.5);
-  } else if (gKind > 1.5 && gKind < 2.5) {
-    float band = floor(uv.y * 36.0), h = hash(band, gSeed);
-    if (h < gAmt * 0.55) uv.x = mix(uv.x, hash(band + 7.0, gSeed), clamp(0.3 + 0.7 * gAmt, 0.0, 0.95));
-    else uv.x += (hash(band + 3.0, gSeed) - 0.5) * 0.04 * gAmt;
-    off = vec2(0.012 * gAmt, 0.0);
-  } else if (gKind > 2.5) {
-    float s = 0.5 + 0.32 * sin(uT * 0.6), d = uv.x - s;
-    uv.x = s + d * mix(1.0, 0.02, gAmt * smoothstep(0.0, 0.5, abs(d)));
-    uv.y += sin(uv.x * 9.0 + uT * 1.7) * 0.02 * gAmt;
-    off = vec2(0.0, 0.006 * gAmt);
+vec3 pic(vec2 uv) {
+  if (zAmt < 0.001) return texture2D(textureSampler, uv).rgb;
+  vec3 acc = texture2D(textureSampler, uv).rgb * 1e-3; float tot = 1e-3;
+  for (int k = 0; k < 4; k++) {
+    float l = (float(k) + zPhase) / 4.0, S = exp(mix(log(0.16), log(3.2), l));
+    vec2 q = 0.5 + (uv - 0.5) / S;
+    vec2 c = (q - 0.5) * 2.0; c.x *= aspect;
+    float e = 1.0 - smoothstep(0.35 * aspect, 1.05 * aspect, length(c));
+    float w = sin(3.14159 * l); w = w * w * e;
+    acc += texture2D(textureSampler, clamp(q, 0.0, 1.0)).rgb * w; tot += w;
   }
-  vec3 col;
-  if (zAmt > 0.001) {
-    vec3 acc = texture2D(textureSampler, uv).rgb * 1e-3; float tot = 1e-3;
-    for (int k = 0; k < 4; k++) {
-      float l = (float(k) + zPhase) / 4.0, S = exp(mix(log(0.16), log(3.2), l));
-      vec2 q = 0.5 + (uv - 0.5) / S;
-      vec2 c = (q - 0.5) * 2.0; c.x *= aspect;
-      float e = 1.0 - smoothstep(0.35 * aspect, 1.05 * aspect, length(c));
-      float w = sin(3.14159 * l); w = w * w * e;
-      acc += texture2D(textureSampler, clamp(q, 0.0, 1.0)).rgb * w; tot += w;
-    }
-    col = mix(texture2D(textureSampler, uv).rgb, acc / tot, zAmt);
-  } else {
-    col = vec3(texture2D(textureSampler, uv + off).r, texture2D(textureSampler, uv).g, texture2D(textureSampler, uv - off).b);
+  return mix(texture2D(textureSampler, uv).rgb, acc / tot, zAmt);
+}
+float mask(vec2 uv) { return gLayer > 0.5 ? 0.0 : texture2D(maskSampler, uv).a; }
+vec2 kal(vec2 uv) {
+  vec2 p = uv - 0.5; p.x *= aspect; p /= kZoom;
+  float r = length(p), seg = 6.28318 / kSeg, a = atan(p.y, p.x) + kSpin;
+  a = mod(a, seg); a = abs(a - seg * 0.5);
+  p = vec2(cos(a), sin(a)) * r; p.x /= aspect; return mirror(p + 0.5);
+}
+void main(void) {
+  vec2 uv = vUV; vec3 cur = pic(uv); float m0 = mask(uv);
+  vec3 col = cur;
+  if (gKind > 0.5 && gKind < 1.5) {           // kaleido
+    vec2 k = kal(uv); vec3 kc = pic(k);
+    if (gLayer > 0.5) col = mix(cur, kc, gAmt);
+    else { float mk = texture2D(maskSampler, k).a; col = mix(cur, kc, mk * gAmt); col = mix(col, cur, m0); }
+  } else if (gKind > 1.5) {                   // datamosh
+    vec2 bs = vec2(mBlock / 720.0) * vec2(res.y / res.x, 1.0), blk = floor(uv / bs), bc = (blk + 0.5) * bs;
+    float h1 = hash(blk, gSeed), h2 = hash(blk + 17.0, gSeed);
+    vec2 d = mDir < 0.5 ? vec2(1.0, 0.0) : mDir < 1.5 ? vec2(-1.0, 0.0) : mDir < 2.5 ? vec2(0.0, 1.0) : mDir < 3.5 ? vec2(0.0, -1.0) : vec2(0.0);
+    vec2 p = bc - 0.5; p.x *= aspect;
+    if (mDir > 3.5 && mDir < 4.5) d = normalize(vec2(-p.y, p.x) + 1e-4);
+    if (mDir > 4.5) d = normalize(p + 1e-4);
+    d.x /= aspect;
+    vec2 flow = (d * (0.5 + h1) + (vec2(h1, h2) - 0.5) * 0.9) * (0.0035 + 0.006 * gAmt) * mDt;
+    vec3 moved = texture2D(histSampler, uv - flow).rgb;
+    // a few blocks catch up with the real picture each frame; more when the amount is low
+    float fresh = step(hash(blk, mFrame), mix(0.2, 0.004, gAmt));
+    // bleed: moving blocks borrow a little of the new picture's color, like a P-frame
+    vec3 held = mix(moved, cur, 0.02 + 0.05 * (1.0 - gAmt));
+    col = mix(held, cur, max(fresh, mReset));
+    col = mix(col, cur, m0); // behind: the objects stay sharp and keep painting into the smear
   }
   gl_FragColor = vec4(col, 1.0);
 }`;
-const GLITCH_KIND = { none: 0, kaleido: 1, smear: 2, slit: 3 };
+const GLITCH_KIND = { none: 0, kaleido: 1, mosh: 2 };
+const MOSH_DIR = { right: 0, left: 1, up: 2, down: 3, swirl: 4, burst: 5 };
 
 // ⚡ Fast keeps everything light enough for live preview; ✨ Hyperreal spends time on quality.
 export const MODES = {
@@ -120,15 +137,26 @@ export class Stage {
       fx.setFloat('strength', this.fish); fx.setFloat('tanC', this.fishTan); fx.setFloat('aspect', this.engine.getAspectRatio(cam));
     };
     cam.detachPostProcess(this.fishPP);
-    this.lfx = null; this.lfxOn = false;
-    this.lfxPP = new PostProcess('lensfx', 'lensfx', ['zPhase', 'zAmt', 'gKind', 'gAmt', 'gSeed', 'uT', 'aspect'], null, 1, cam);
+    this.lfx = null; this.lfxOn = false; this.hist = null; this.hi = 0; this.lastT = null; this.lastReset = null; this.frameN = 0; this.reset = 1; this.dt = 1;
+    this.lfxPP = new PostProcess('lensfx', 'lensfx', ['zPhase', 'zAmt', 'gKind', 'gAmt', 'gSeed', 'uT', 'aspect', 'gLayer', 'kSeg', 'kSpin', 'kZoom', 'mBlock', 'mDir', 'mReset', 'mDt', 'mFrame', 'res'],
+      ['histSampler', 'maskSampler'], 1, cam);
     this.lfxPP.onApply = (fx) => {
-      const L = this.lfx || {};
+      const L = this.lfx || {}, g = L.g || {};
       fx.setFloat('zPhase', ((L.loop || 0) % 1 + 1) % 1); fx.setFloat('zAmt', L.loopAmt || 0);
       fx.setFloat('gKind', GLITCH_KIND[L.glitch] || 0); fx.setFloat('gAmt', L.gamt || 0); fx.setFloat('gSeed', L.seed || 0);
       fx.setFloat('uT', L.t || 0); fx.setFloat('aspect', this.engine.getAspectRatio(cam));
+      fx.setFloat('gLayer', g.layer ?? 1); fx.setFloat('kSeg', g.seg || 6); fx.setFloat('kSpin', g.spin || 0); fx.setFloat('kZoom', g.kzoom || 1);
+      fx.setFloat('mBlock', g.block || 16); fx.setFloat('mDir', MOSH_DIR[g.dir] || 0);
+      fx.setFloat('mReset', this.reset); fx.setFloat('mDt', this.dt); fx.setFloat('mFrame', this.frameN % 997);
+      fx.setFloat2('res', this.lfxPP.width || 1, this.lfxPP.height || 1);
+      fx.setTexture('histSampler', this.hist ? this.hist[1 - this.hi] : this.blankTex());
+      fx.setTexture('maskSampler', this.maskRT && g.layer === 0 ? this.maskRT : this.blankTex());
     };
     cam.detachPostProcess(this.lfxPP);
+    // copies the glitch output to the screen, while the output itself is kept for the next frame
+    this.tailPP = new PassPostProcess('lfxTail', 1, cam);
+    cam.detachPostProcess(this.tailPP);
+    this.maskRT = null;
 
     this.bgTex = new DynamicTexture('bgTex', { width: 256, height: 256 }, scene, false);
     this.bgLayer = new Layer('bg', null, scene, true); this.bgLayer.texture = this.bgTex;
@@ -145,7 +173,48 @@ export class Stage {
     this.fish = cam.fish || 0; this.fishTan = cam.fishTan || 1;
     if (want !== this.fishOn) { this.fishOn = want; if (want) cam.attachPostProcess(this.fishPP); else cam.detachPostProcess(this.fishPP); }
     const L = (this.lfx = cam.fx || null), lw = !!L && (L.loopAmt > 0.002 || (L.glitch !== 'none' && L.gamt > 0.002));
-    if (lw !== this.lfxOn) { this.lfxOn = lw; if (lw) cam.attachPostProcess(this.lfxPP); else cam.detachPostProcess(this.lfxPP); }
+    if (lw !== this.lfxOn) {
+      this.lfxOn = lw;
+      if (lw) { cam.attachPostProcess(this.lfxPP); cam.attachPostProcess(this.tailPP); }
+      else { cam.detachPostProcess(this.lfxPP); cam.detachPostProcess(this.tailPP); this.tailPP.restoreDefaultInputTexture(); }
+    }
+    const g = lw && L.glitch !== 'none' ? L.g : null;
+    this.syncMask(!!g && g.layer === 0);
+    if (!lw) { this.lastT = null; return; }
+    // datamosh needs the previous output: two textures swap roles every frame
+    const mosh = L.glitch === 'mosh';
+    if (mosh) {
+      this.ensureHist(); this.hi ^= 1; this.frameN++;
+      this.tailPP.inputTexture = this.hist[this.hi].renderTarget;
+      const dt = this.lastT == null ? 1 : L.t - this.lastT;
+      this.reset = this.lastT == null || dt < -1e-4 || dt > 0.3 || g.resetKey !== this.lastReset ? 1 : 0;
+      this.dt = Math.max(0, Math.min(3, dt * 60)); this.lastT = L.t; this.lastReset = g.resetKey;
+    } else { this.lastT = null; this.tailPP.restoreDefaultInputTexture(); }
+  }
+
+  blankTex() {
+    if (!this.blank) { this.blank = new DynamicTexture('blank', { width: 4, height: 4 }, this.scene, false); const c = this.blank.getContext(); c.clearRect(0, 0, 4, 4); this.blank.hasAlpha = true; this.blank.update(); }
+    return this.blank;
+  }
+
+  ensureHist() {
+    const w = this.engine.getRenderWidth(), h = this.engine.getRenderHeight();
+    if (this.hist && this.hist[0].getSize().width === w && this.hist[0].getSize().height === h) return;
+    if (this.hist) this.hist.forEach((t) => t.dispose());
+    this.hist = [0, 1].map((i) => new RenderTargetTexture('moshHist' + i, { width: w, height: h }, this.scene, false, false));
+    this.hist.forEach((t) => { t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE; });
+    this.lastT = null;
+  }
+
+  // The objects alone, for effects that go behind them. Rendered only while needed, at half size.
+  syncMask(on) {
+    if (!on) { if (this.maskRT) { const i = this.scene.customRenderTargets.indexOf(this.maskRT); if (i >= 0) this.scene.customRenderTargets.splice(i, 1); this.maskRT.dispose(); this.maskRT = null; } return; }
+    if (!this.maskRT) {
+      const rt = (this.maskRT = new RenderTargetTexture('objMask', { ratio: 0.5 }, this.scene, false, true));
+      rt.clearColor = new Color4(0, 0, 0, 0); rt.activeCamera = this.camera;
+      this.scene.customRenderTargets.push(rt);
+    }
+    this.maskRT.renderList = this.casters();
   }
 
   setMode(mode) {

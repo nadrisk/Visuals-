@@ -12,7 +12,7 @@ import { arrayOffsets, keyState, keyValue, keyChoice, reaction, swapState, spinA
 import { setEvolve } from './evolve.js';
 import { modV, modUp, lfoMods } from './lfo.js';
 import { activeArray, activeMotion, activeSlice, activeDeform, activeEcho } from './effects.js';
-import { deformOf, deformValues } from './deform.js';
+import { deformOf, deformValues, detailValues } from './deform.js';
 import { flowColors, along, hueTurn } from './colormotion.js';
 import { sliceLayout, pieceMotion, pieceColors, slicePalette, SliceCapPlugin, MAX_PIECES, PIECE_BUDGET } from './slice.js';
 import { trig } from './rhythm.js';
@@ -24,11 +24,21 @@ function place(node, p) {
   node.setEnabled(p.sz > 1e-3); if (!(p.sz > 1e-3)) return;
   node.scaling.setAll(p.sz); node.rotation.set(0, p.ry, 0); node.position.set(p.x, p.y, p.z);
 }
-function setDeform(m, D, dv, n, bv = null) {
-  if (!dv && !bv) { if (m.deform) m.deform.on = false; return; }
+function setDeform(m, D, dv, n, bv = null, det = null) {
+  const k3 = det ? det.k3 : 0, kp = det ? det.kp : 0;
+  if (!dv && !bv && !k3 && !kp) { if (m.deform) { m.deform.on = false; m.deform.pat = false; } return; }
   const P = deformOf(m), a = ((D && D.angle) || 0) * D2R;
-  P.on = true; P.h = [n.hx, n.hy, n.hz]; P.p = dv ? [dv.kind, dv.amount, dv.phase, 0] : [9, 0, 0, 0]; P.dir = [Math.cos(a), Math.sin(a)];
+  P.on = !!(dv || bv || k3); P.pat = !!kp; P.h = [n.hx, n.hy, n.hz];
+  P.p = dv ? [dv.kind, dv.amount, dv.phase, 0] : [9, 0, 0, 0]; P.dir = [Math.cos(a), Math.sin(a)];
   P.a = bv ? [bv.bass, bv.mid, bv.high, bv.petals] : [0, 0, 0, 6]; P.b = bv ? [bv.amount, bv.spin, 0, 0] : [0, 0, 0, 0];
+  P.c = k3 ? [k3, det.amount, det.scale, 0] : [0, 0, 4, 0];
+  if (kp) { const c = Color3.FromHexString(det.col || '#ffffff'); P.pa = [kp, det.scale, Math.min(1, det.amount), 0]; P.pc = [c.r, c.g, c.b]; }
+}
+// The second color of a painted detail: its own, or the next palette color.
+function detailColor(project, o, cm) {
+  const d = o.material.detail; let c = d && d.color;
+  if (!c) { const pal = project.look.palette && project.look.palette.length > 1 ? project.look.palette : ['#ff4f9a', '#c6ff3a', '#3ad1ff']; c = pal.find((x) => x.toLowerCase() !== (o.material.color || '').toLowerCase()) || '#ffffff'; }
+  return cm && cm.on('objects') ? cm(c, 'solid', 1) : c;
 }
 // Sound bloom: petals swell with the bass, ripples with the mids, spikes with the highs.
 function bloomValues(o, t, ctx, mods) {
@@ -374,8 +384,9 @@ export class Objects {
       this.evolve(o, n, all.slice(0, offs.length), to && to !== n.matPreset ? to : null, kc.u, colorMat);
       if (S && !o.hidden) { this.ensurePieces(o, n, all.slice(0, offs.length)); this.placePieces(project, o, n, t, ctx, mods); } else if (n.pieces && n.pieces.length) this.clearPieces(n);
       const D = activeDeform(o), dv = D ? deformValues(project, o, t, ctx, mods) : null, bv = bloomValues(o, t, ctx, mods);
-      for (const m of this.matsOf(n)) setDeform(m, D, dv, n, bv);
-      if (D || bv) for (const m of n.meshes) m.renderOutline = false; // the outline can't follow a deformed shape
+      const det = detailValues(o, t, ctx, mods, detailColor(project, o, ctx.cm));
+      for (const m of this.matsOf(n)) setDeform(m, D, dv, n, bv, det);
+      if (D || bv || (det && det.k3)) for (const m of n.meshes) m.renderOutline = false; // the outline can't follow a deformed shape
       const E = activeEcho(o);
       if (E) { this.ensureEchoes(o, n, E, offs.length); this.placeEchoes(project, o, n, E, f, t, ctx, mods); } else if (n.echoes && n.echoes.length) this.clearEchoes(n);
     }
@@ -451,7 +462,7 @@ export class Objects {
       for (const cm of Ej.mats) {
         if (cm.preset && cm.src === n.mat) { surfaceColors(cm, { ...o.material, color: col || o.material.color }); cm.bumpTexture = n.mat.bumpTexture; }
         if (E.style !== 'solid') cm.alpha = Math.max(0.03, 0.6 * Math.pow(w, 0.5 + 1.5 * (E.fade ?? 0.5)));
-        setDeform(cm, D, dv, n, bv);
+        setDeform(cm, D, dv, n, bv, detailValues(o, tj, ctx, mj, detailColor(project, o, ctx.cm)));
       }
     });
   }

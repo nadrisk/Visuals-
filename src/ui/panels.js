@@ -5,7 +5,7 @@ import { floorPad } from './floorpad.js';
 import { state, commit, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
 import { RHYTHMS, RHYTHM_HINT, TRIGGERS, EVENT_TYPES, POSITIONS } from '../scene/rhythm.js';
 import { SETUPS, PLACES, PATHS, PATH_HINT, GLOWS as EMIT_GLOWS, MAX_EMITTERS, newEmitter } from '../scene/emitters.js';
-import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX, GLITCHES, GLITCH_HINT, SYNCED, CYCLES, CYCLE_HINT, DIRS, VSTYLES } from '../scene/camera.js';
+import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX, GLITCHES, GLITCH_HINT, LAYERS, LAYER_HINT, MOSH_DIRS, MOSH_BLOCKS, MOSH_RESETS, KSPINS, SYNCED, CYCLES, CYCLE_HINT, DIRS, VSTYLES } from '../scene/camera.js';
 import { audio, detectTempo } from '../core/audio.js';
 import { assetSet } from '../core/store.js';
 import { separate, MIN_FLOAT, sliceValues } from '../scene/objects.js';
@@ -575,8 +575,7 @@ export function cameraPanel(ctx) {
   const gl = F.glitch && F.glitch !== 'none';
   out.push(fold('fx', 'FX', false, [gl ? label(GLITCHES, F.glitch) : '', active ? `${active} on the beat` : ''].filter(Boolean).join(' · '),
     choice('Glitch', GLITCHES, () => F.glitch || 'none', (v) => { F.glitch = v; }),
-    gl ? hint(GLITCH_HINT[F.glitch]) : null,
-    gl ? slider('Amount', () => F.gamt, (v) => { F.gamt = v; }, { min: 0, max: 1, step: 0.01 }) : null,
+    ...(gl ? glitchControls(F) : []),
     el('div', { class: 'fxlabel' }, 'On the beat'),
     seg('On', TRIGGERS, () => F.on, (v) => { F.on = v; }),
     slider('Zoom punch', () => F.zoom, (v) => { F.zoom = v; }, { min: 0, max: 1, step: 0.01 }),
@@ -587,6 +586,21 @@ export function cameraPanel(ctx) {
       seg('Stutter', STUTTERS, () => c.stutter, (v) => { c.stutter = v; }))));
   out.push(lfoSection('cam'));
   return out;
+}
+
+// Datamosh / Kaleido: amount and layer first, the rest of each effect's own controls under More.
+function glitchControls(F) {
+  const mosh = F.glitch !== 'kaleido';
+  return [
+    hint(GLITCH_HINT[mosh ? 'mosh' : 'kaleido']),
+    seg('Layer', LAYERS, () => F.layer || 'behind', (v) => { F.layer = v; }),
+    slider(mosh ? 'Hold' : 'Amount', () => F.gamt, (v) => { F.gamt = v; }, { min: 0, max: 1, step: 0.01 }),
+    mosh ? choice('Drift', MOSH_DIRS, () => F.dir || 'right', (v) => { F.dir = v; }) : slider('Mirrors', () => F.seg, (v) => { F.seg = Math.round(v); }, { min: 3, max: 12, step: 1 }),
+    mosh ? seg('Reset on', MOSH_RESETS, () => F.reset || 'bar', (v) => { F.reset = v; }) : seg('Spin', KSPINS, () => F.kspin ?? 4, (v) => { F.kspin = v; }),
+    more('glitch-' + (mosh ? 'mosh' : 'kal'),
+      mosh ? seg('Blocks', MOSH_BLOCKS, () => F.block || 16, (v) => { F.block = v; }) : slider('Zoom', () => F.kzoom, (v) => { F.kzoom = v; }, { min: 0.3, max: 2.5, step: 0.01 }),
+      hint(LAYER_HINT[F.layer || 'behind'] + (mosh ? ' Hold: how long the smear lasts. Reset: when the picture snaps clean.' : ' Spin: one turn per N bars.'))),
+  ];
 }
 
 // A small drawing of one LFO's wave over two cycles.
