@@ -6,7 +6,7 @@ import {
   MeshBuilder, TransformNode, PBRMaterial, Color3, Vector3, Quaternion, Matrix, Texture, FilesInputStore, ImportMeshAsync, VertexBuffer, Plane,
 } from './bjs.js';
 import { buildText, extrudeLoops, imageLoops } from './extrude.js';
-import { makeMaterial, applySurface, surfaceColors } from './materials.js';
+import { makeMaterial, applySurface, surfaceColors, RAINBOW } from './materials.js';
 import { assetGet } from '../core/store.js';
 import { arrayOffsets, keyState, keyValue, keyChoice, reaction, swapState, spinAngle } from './motion.js';
 import { setEvolve } from './evolve.js';
@@ -14,12 +14,14 @@ import { modV, modUp, lfoMods } from './lfo.js';
 import { activeArray, activeMotion, activeSlice, activeDeform, activeEcho, activeBloom } from './effects.js';
 import { deformOf, deformValues, detailValues } from './deform.js';
 import { memberPose } from './cluster.js';
+import { paintActive, paintValues, passesOf, zonesOf } from './paint.js';
 import { flowColors, along, hueTurn } from './colormotion.js';
 import { sliceLayout, pieceMotion, pieceColors, slicePalette, SliceCapPlugin, MAX_PIECES, PIECE_BUDGET } from './slice.js';
 import { trig } from './rhythm.js';
 import { sortedCues } from './camera.js';
 
 const D2R = Math.PI / 180;
+const HL_COL = new Color3(1, 0.36, 0.58), INK = new Color3(0.04, 0.03, 0.06), WHITE = new Color3(1, 1, 1);
 // Put a unit (object, copy or echo) where poses() says.
 function place(node, p) {
   node.setEnabled(p.sz > 1e-3); if (!(p.sz > 1e-3)) return;
@@ -27,13 +29,14 @@ function place(node, p) {
 }
 function setDeform(m, D, dv, n, bv = null, det = null) {
   const k3 = det ? det.k3 : 0, kp = det ? det.kp : 0;
-  if (!dv && !bv && !k3 && !kp) { if (m.deform) { m.deform.on = false; m.deform.pat = false; } return; }
+  const toon = m.preset === 'toon', rb = RAINBOW[m.preset];
+  if (!dv && !bv && !k3 && !kp && !toon && !rb) { if (m.deform) { m.deform.on = false; m.deform.pat = false; m.deform.toon = false; m.deform.setRainbow(null); } return; }
   const P = deformOf(m), a = ((D && D.angle) || 0) * D2R;
-  P.on = !!(dv || bv || k3); P.pat = !!kp; P.h = [n.hx, n.hy, n.hz];
+  P.on = !!(dv || bv || k3); P.pat = !!kp; P.toon = toon; P.setRainbow(rb ? [rb[0], rb[1], rb[2], 0] : null); P.h = [n.hx, n.hy, n.hz];
   P.p = dv ? [dv.kind, dv.amount, dv.phase, 0] : [9, 0, 0, 0]; P.dir = [Math.cos(a), Math.sin(a)];
   P.a = bv ? [bv.bass, bv.mid, bv.high, bv.petals] : [0, 0, 0, 6]; P.b = bv ? [bv.amount, bv.spin, 0, 0] : [0, 0, 0, 0];
   P.c = k3 ? [k3, det.amount, det.scale, 0] : [0, 0, 4, 0];
-  if (kp) { const c = Color3.FromHexString(det.col || '#ffffff'); P.pa = [kp, det.scale, Math.min(1, det.amount), 0]; P.pc = [c.r, c.g, c.b]; }
+  if (kp) { const c = Color3.FromHexString(det.col || '#ffffff').toLinearSpace(); P.pa = [kp, det.scale, Math.min(1, det.amount), 0]; P.pc = [c.r, c.g, c.b]; }
 }
 // The second color of a painted detail: its own, or the next palette color.
 function detailColor(project, o, cm) {
@@ -139,6 +142,7 @@ export class Objects {
     this.clearPieces(n);
     this.clearCopies(n);
     this.clearTwin(n);
+    this.clearLayers(n);
     n.root.dispose(false, true);
     for (const m of (n.cache || new Map()).values()) m.dispose(false, false);
     if (n.imgTex) n.imgTex.dispose();
@@ -394,10 +398,16 @@ export class Objects {
       const S = activeSlice(o), to = kc.to !== undefined && !S ? this.presetOf(o, n, kc.to) : null;
       this.evolve(o, n, all.slice(0, offs.length), to && to !== n.matPreset ? to : null, kc.u, colorMat);
       if (S && !o.hidden) { this.ensurePieces(o, n, all.slice(0, offs.length)); this.placePieces(project, o, n, t, ctx, mods); } else if (n.pieces && n.pieces.length) this.clearPieces(n);
+      if (paintActive(o) && !S) this.paint(project, o, n, all.slice(0, offs.length), t, ctx, mods, hs); else if (n.paintOn) this.unpaint(n);
       const D = activeDeform(o), dv = D ? deformValues(project, o, t, ctx, mods) : null, bv = bloomValues(o, t, ctx, mods);
       const det = detailValues(o, t, ctx, mods, detailColor(project, o, ctx.cm));
       for (const m of this.matsOf(n)) setDeform(m, D, dv, n, bv, det);
-      if (D || bv || (det && det.k3)) for (const m of n.meshes) m.renderOutline = false; // the outline can't follow a deformed shape
+      // outline: pink when selected, ink for Toon; none when deformed (it can't follow the bent shape)
+      const bent = D || bv || (det && det.k3), hl = this.hlIds && this.hlIds.has(o.id), ink = n.matPreset === 'toon';
+      for (const m of n.meshes) {
+        m.renderOutline = !bent && (hl || ink);
+        if (hl) { m.outlineColor = HL_COL; m.outlineWidth = 0.012; } else if (ink) { m.outlineColor = INK; m.outlineWidth = 0.018; }
+      }
       const E = activeEcho(o);
       if (E) { this.ensureEchoes(o, n, E, offs.length); this.placeEchoes(project, o, n, E, f, t, ctx, mods); } else if (n.echoes && n.echoes.length) this.clearEchoes(n);
     }
@@ -409,7 +419,73 @@ export class Objects {
     if (!all) return out;
     for (const P of n.pieces || []) out.push(...P.mats);
     if (n.twinMats) out.push(...n.twinMats);
+    if (n.layerMats) out.push(...n.layerMats);
     return out;
+  }
+
+  // ---- paint: zones with their own surfaces, patterns and gradients (see paint.js) ----
+  paint(project, o, n, units, t, ctx, mods, hs) {
+    const cm = ctx.cm, colorOf = (h) => { let c = cm && h && cm.on('objects') ? cm(h) : h; if (hs && c) c = hueTurn(c, 0.5 * hs); return c; };
+    const zs = zonesOf(o), presets = zs.map((z, i) => (i === 0 ? n.matPreset : this.presetOf(o, n, z.preset)));
+    const { list, zonePass } = passesOf(o, presets);
+    const v = paintValues(project, o, t, ctx, mods, n.matPreset, colorOf, project.look && project.look.palette);
+    v.zonePass = [0, 1, 2, 3].map((i) => zonePass[i] ?? 0);
+    const np = list.length, extra = list.slice(1);
+    if (extra.length) this.ensureLayers(o, n, units, extra); else this.clearLayers(n);
+    const use = (mats, pass, zone) => {
+      for (const m of mats) {
+        const own = !m.preset; // a model's own material keeps its colors
+        if (!own) { if (zone) applySurface(m, { ...zone, color: colorOf(zone.color) }); m.albedoColor = WHITE; }
+        deformOf(m).setPaint(v, [pass, np, own ? 1 : 0, own ? 0 : 1]);
+      }
+    };
+    use(this.matsOf(n, false), 0, null);
+    const lm = [];
+    (n.layers || []).forEach((L, li) => {
+      const tm = this.getMat(o, n, L.preset), zone = zs[zonePass.indexOf(li + 1)] || zs[0];
+      L.base.forEach((cl) => { cl.material = tm || n.original.get(cl.src); });
+      const mats = tm ? [tm] : [...new Set(n.original.values())];
+      use(mats, li + 1, zone); lm.push(...mats);
+    });
+    n.layerMats = lm; n.paintOn = true;
+  }
+  unpaint(n) {
+    this.clearLayers(n);
+    for (const m of [...(n.cache ? n.cache.values() : []), ...(n.original ? n.original.values() : [])]) if (m.deform) m.deform.setPaint(null);
+    n.paintOn = false;
+  }
+  clearLayers(n) {
+    for (const L of n.layers || []) for (const u of L.units) u.node.dispose(false, false);
+    n.layers = null; n.layerSig = null; n.layerMats = null;
+  }
+  // A copy of the meshes per extra surface (and per copy of the object), parented like the original.
+  ensureLayers(o, n, units, presets) {
+    const sig = [presets.join(','), units.length, n.meshes.length, units.map((u) => u.node.uniqueId).join(',')].join('|');
+    if (n.layers && n.layerSig === sig) return n.layers;
+    this.clearLayers(n);
+    n.layers = presets.map((preset, li) => {
+      let base = null;
+      const list = units.map((u, i) => {
+        const node = new TransformNode(`${o.id}-L${li}-${i}`, this.scene); node.parent = u.node;
+        const meshes = n.meshes.map((m, k) => {
+          let cl;
+          if (i === 0) {
+            const sc = new Vector3(), q = new Quaternion(), tr = new Vector3(); m._dfRel[0].decompose(sc, q, tr);
+            cl = m.clone(`${m.name}-L${li}`, null, true); cl.scaling = sc; cl.rotationQuaternion = q; cl.position = tr; cl._dfRel = m._dfRel; cl.src = m;
+          } else {
+            const b = base[k]; cl = b.createInstance(`${b.name}-${i}`);
+            cl.scaling = b.scaling.clone(); cl.rotationQuaternion = b.rotationQuaternion.clone(); cl.position = b.position.clone();
+          }
+          cl.parent = node; cl.isPickable = false; cl.receiveShadows = true; cl.renderOutline = false; cl.isVisible = true;
+          return cl;
+        });
+        if (i === 0) base = meshes;
+        return { node, meshes };
+      });
+      return { preset, base, units: list };
+    });
+    n.layerSig = sig;
+    return n.layers;
   }
 
   // ---- echo trail: the object (and its copies) a little earlier in time ----
@@ -559,12 +635,21 @@ export class Objects {
     }
   }
 
+  // A picked point in the object's own space (the one zones and spots use: rest pose, half-height = 1).
+  localPoint(pick) {
+    const m = pick.pickedMesh, src = m.sourceMesh || m, rel = src._dfRel, id = m.metadata && m.metadata.objId, n = this.nodes.get(id);
+    if (!rel || !n || !pick.pickedPoint) return null;
+    const local = Vector3.TransformCoordinates(pick.pickedPoint, m.getWorldMatrix().clone().invert());
+    const q = Vector3.TransformCoordinates(local, rel[0]).scale(1 / Math.max(1e-4, n.hy));
+    return [q.x, q.y, q.z].map((v) => Math.round(v * 1000) / 1000);
+  }
   setHighlight(id) {
     const ids = new Set([id]); // a cluster highlights all its pieces
     if (this.project && id) for (const o of this.project.objects) if (o.cluster === id) ids.add(o.id);
     for (const [oid, n] of this.nodes) for (const m of [...n.meshes, ...(n.pieces || []).flatMap((P) => P.meshes)]) {
-      m.renderOutline = ids.has(oid); m.outlineColor = new Color3(1, 0.36, 0.58); m.outlineWidth = 0.012;
+      m.renderOutline = ids.has(oid); m.outlineColor = HL_COL; m.outlineWidth = 0.012;
     }
+    this.hlIds = ids;
   }
 }
 

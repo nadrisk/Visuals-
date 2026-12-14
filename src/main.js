@@ -26,6 +26,7 @@ const ctx = {
   world, ui: { freeTurn: false },
   desk: () => !isPhone(),
   select(id) {
+    if (ctx.ui.spotMode && ctx.ui.spotMode.id !== id) ctx.ui.spotMode = null;
     state.sel = id; world.objects.setHighlight(id);
     if (id && state.tab !== 'scene') { state.tab = 'scene'; showTab(); } else refreshPanel();
   },
@@ -405,7 +406,20 @@ canvas.addEventListener('pointermove', (e) => {
 });
 canvas.addEventListener('pointerup', () => {
   if (down && !down.moved) {
-    const sc = world.stage.scene, pick = sc.pick(sc.pointerX, sc.pointerY, (m) => m.metadata && m.metadata.objId);
+    const sc = world.stage.scene, sm = ctx.ui.spotMode;
+    if (sm) { // dropping spots onto the selected object
+      const hit = sc.pick(sc.pointerX, sc.pointerY, (m) => m.metadata && m.metadata.objId === sm.id);
+      const o = state.project.objects.find((x) => x.id === sm.id);
+      if (hit && hit.hit && o) {
+        const q = world.objects.localPoint(hit);
+        if (q) {
+          if ((o.spots || []).length >= 6) toast('Up to 6 spots per object');
+          else commit(() => { o.spots = o.spots || []; o.spots.push({ p: q, r: 0.25, zone: sm.zone, det: sm.det }); });
+        }
+      }
+      down = null; return;
+    }
+    const pick = sc.pick(sc.pointerX, sc.pointerY, (m) => m.metadata && m.metadata.objId);
     const id = pick && pick.hit ? pick.pickedMesh.metadata.objId : null;
     if (picking()) { if (id) togglePick(ctx, id); } else ctx.select(id);
   } else if (down && down.cue) { settle(); refreshPanel(); }
@@ -414,7 +428,7 @@ canvas.addEventListener('pointerup', () => {
 
 // ---------- keyboard (Mac) ----------
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { if (present()) exitPresent(); else if (!overlay.hidden && !exporting) closeOverlay(); else if (picking()) endPick(ctx); return; }
+  if (e.key === 'Escape') { if (present()) exitPresent(); else if (!overlay.hidden && !exporting) closeOverlay(); else if (ctx.ui.spotMode) { ctx.ui.spotMode = null; refreshPanel(); } else if (picking()) endPick(ctx); return; }
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName) || !overlay.hidden) return;
   const mod = e.metaKey || e.ctrlKey;
   if (!mod && !e.altKey) {

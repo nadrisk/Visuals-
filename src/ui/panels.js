@@ -25,6 +25,7 @@ import { DEFORMS, DEFORM_HINT, deformRange } from '../scene/deform.js';
 import { ARRANGE, arrange } from '../scene/arrange.js';
 import { newCluster, packCluster, layoutCluster, membersOf, clusterOf, tidyClusters, ungroup, MAX_MEMBERS, CL_SPINS } from '../scene/cluster.js';
 import { SHAPES, RATES, MAX_LFOS, newLfo, wave, lfoTargets, lfoTab, TAB_DEFAULT } from '../scene/lfo.js';
+import { zonesOf, newZone, defaultSplit, defaultPattern, SPLITS, SPLIT_HINT, PATTERNS, GRADS, ZONE_NAMES, MAX_ZONES, MAX_SPOTS, compileFormula } from '../scene/paint.js';
 
 const KIND_ICON = { shape: '◆', model: '▲', text: 'T', extrude: '▣' };
 const FX_TAG = { copies: 'Copies', slice: 'Slice', deform: 'Deform', echo: 'Echo', motion: 'Beat', bloom: 'Bloom' };
@@ -154,35 +155,7 @@ export function objectsPanel(ctx) {
     seg('Depth', [[0.05, 'Thin'], [0.2, 'Medium'], [0.5, 'Deep']], () => o.depth, (v) => { o.depth = v; })));
 
   if (o.kind === 'shape' && o.shape === 'bloom') out.push(fold('bloom', 'Bloom', true, `${o.bloom.petals} petals`, ...bloomCtls(o)));
-  // surface lives with the object it belongs to
-  const M = o.material, D = M.detail, orig = M.preset === 'original';
-  const opts = Object.entries(SURFACES).filter(([, s]) => !s.models || o.kind === 'model' || o.kind === 'extrude');
-  const kc = activeCue(), shown = isKeyed(state.project, o.id, 'surface') && kc ? keyChoice(state.project, o.id, 'surface', kc.t, M.preset).v : M.preset;
-  const group = surfGroup || (SURFACES[shown] || {}).group || 'basic';
-  const surfKey = keyCtl(ctx, o, 'surface', SURFK, (get, set) => el('div', {},
-    el('div', { class: 'chips' }, ...SURFACE_GROUPS.map(([k, l]) => el('button', { class: 'chip2' + (group === k ? ' on' : ''), onclick: () => { surfGroup = k; ctx.refresh(); } }, l))),
-    el('div', { class: 'tiles small' }, ...opts.filter(([, s]) => s.group === group).map(([key, s]) =>
-      el('button', { class: 'tile' + (get() === key ? ' on' : ''), onclick: () => commit(() => set(key)) }, el('i', { style: { background: s.swatch } }), el('span', {}, s.label)))),
-    kc ? row(`At ${kc.name}`, el('span', { class: 'keynote' }, kc.objs && kc.objs[o.id] && 'surface' in kc.objs[o.id] ? 'changes here' : 'tap ◇ to change here')) : null));
-  out.push(fold('surface', 'Surface', true, SURFACES[shown] ? SURFACES[shown].label : '',
-    surfKey,
-    shown === 'image' ? fileButton(M.image ? 'Replace image…' : 'Choose image…', 'image/*', false, async (files) => {
-      const id = await storeAsset(files); commit(() => { M.image = id; });
-    }, 'big') : null,
-    orig ? null : color(shown === 'image' ? 'Tint' : 'Color', () => M.color, (v) => { M.color = v; }),
-    orig ? null : slider(GLOWS.has(M.preset) ? 'Glow' : 'Gloss', () => M.gloss, (v) => { M.gloss = v; }, { min: 0, max: 1, step: 0.01 }),
-  ));
-  if (!orig) {
-    const kind = DETAIL_KIND[D.kind], on = D.kind !== 'none';
-    out.push(lit(fold('detail', 'Detail', false, on ? label(DETAILS, D.kind) : '',
-      choice(null, DETAILS, () => D.kind, (v) => { D.kind = v; if (DETAIL_KIND[v] === '3d' && D.scale > 10) D.scale = 6; }),
-      DETAIL_HINT[D.kind] ? hint(DETAIL_HINT[D.kind]) : null,
-      on ? slider(kind === 'paint' ? 'Size' : 'Scale', () => D.scale, (v) => { D.scale = v; }, { min: 0.5, max: 16, step: 0.1 }) : null,
-      on ? slider(kind === '3d' ? 'Length' : kind === 'paint' ? 'Amount' : 'Strength', () => D.strength, (v) => { D.strength = v; }, { min: 0, max: kind === 'paint' ? 1 : 1.5, step: 0.01 }) : null,
-      kind === 'paint' ? color('Second color', () => D.color || '#ffffff', (v) => { D.color = v; }) : null,
-      kind === 'paint' ? (D.color ? btns(button('Use palette color', () => commit(() => { delete D.color; }))) : hint('Uses the next color of the palette until you pick one.')) : null,
-      kind === '3d' ? toggle('Grow with the hats', () => !!D.react, (v) => { D.react = v; }) : null), on));
-  }
+  out.push(...surfaceSections(ctx, o));
 
   out.push(el('div', { class: 'fxlabel' }, 'Effects'));
   for (const f of o.fx) out.push(effectCard(ctx, o, f, sep));
@@ -192,6 +165,140 @@ export function objectsPanel(ctx) {
 }
 
 let surfGroup = null;
+
+// ---- Surface: zones (A = the object's own material), each with a surface, colors and pattern;
+// the split that divides them; spots tapped onto the object; detail and where it grows ----
+let zoneSel = 0, zoneObj = null;
+const zoneSwatch = (z) => (z.preset === 'original' ? 'linear-gradient(135deg,#888,#ccc)' : z.color);
+function surfaceTiles(ctx, o, get, set, group, setGroup) {
+  const opts = Object.entries(SURFACES).filter(([, s]) => !s.models || o.kind === 'model' || o.kind === 'extrude');
+  return el('div', {},
+    el('div', { class: 'chips' }, ...SURFACE_GROUPS.map(([k, l]) => el('button', { class: 'chip2' + (group === k ? ' on' : ''), onclick: () => { setGroup(k); ctx.refresh(); } }, l))),
+    el('div', { class: 'tiles small' }, ...opts.filter(([, s]) => s.group === group).map(([key, s]) =>
+      el('button', { class: 'tile' + (get() === key ? ' on' : ''), onclick: () => commit(() => set(key)) }, el('i', { style: { background: s.swatch } }), el('span', {}, s.label)))));
+}
+function nextColor(p, used) {
+  const pal = p.look.palette && p.look.palette.length ? p.look.palette : ['#ff3d8b', '#ffd23a', '#2d5bff', '#1affc8'];
+  return pal.find((c) => !used.includes(c)) || pal[used.length % pal.length];
+}
+function removeZone(o, i) {
+  o.zones.splice(i - 1, 1);
+  for (const sp of o.spots || []) if (sp.zone === i) sp.zone = -1; else if (sp.zone > i) sp.zone -= 1;
+  if (!o.zones.length && o.split) o.split.kind = 'none';
+}
+function surfaceSections(ctx, o) {
+  const p = state.project, M = o.material, D = M.detail, out = [];
+  if (zoneObj !== o.id) { zoneObj = o.id; zoneSel = 0; }
+  const zs = zonesOf(o); if (zoneSel >= zs.length) zoneSel = 0;
+  const z = zs[zoneSel], isA = zoneSel === 0, orig = z.preset === 'original', many = zs.length > 1;
+  // zone chips: A B C D +
+  const chips = el('div', { class: 'zones' },
+    ...zs.map((zz, i) => el('button', { class: 'zchip' + (i === zoneSel ? ' on' : ''), title: `Zone ${ZONE_NAMES[i]}`, onclick: () => { zoneSel = i; ctx.refresh(); } },
+      el('i', { style: { background: zoneSwatch(zz) } }), ZONE_NAMES[i])),
+    zs.length < MAX_ZONES ? el('button', { class: 'zchip add', title: 'Add a zone', onclick: () => {
+      commit(() => {
+        o.zones = o.zones || [];
+        o.zones.push({ ...newZone(M), color: nextColor(p, zs.map((q) => q.color)) });
+        if (!o.split || o.split.kind === 'none') o.split = { ...defaultSplit(), ...(o.split || {}), kind: 'bands' };
+      });
+      zoneSel = o.zones.length; ctx.refresh();
+    } }, '＋ Zone') : null);
+  // surface of the selected zone (zone A can be keyed at cues)
+  let tiles;
+  const grp = surfGroup || (SURFACES[z.preset] || {}).group || 'basic', setGrp = (k) => { surfGroup = k; };
+  const kc = activeCue();
+  if (isA) {
+    const shown = isKeyed(p, o.id, 'surface') && kc ? keyChoice(p, o.id, 'surface', kc.t, M.preset).v : M.preset;
+    tiles = keyCtl(ctx, o, 'surface', SURFK, (get, set) => el('div', {}, surfaceTiles(ctx, o, get, set, surfGroup || (SURFACES[shown] || {}).group || 'basic', setGrp),
+      kc ? row(`At ${kc.name}`, el('span', { class: 'keynote' }, kc.objs && kc.objs[o.id] && 'surface' in kc.objs[o.id] ? 'changes here' : 'tap ◇ to change here')) : null));
+  } else tiles = surfaceTiles(ctx, o, () => z.preset, (v) => { z.preset = v; }, grp, setGrp);
+  const g = z.grad || 'none';
+  out.push(fold('surface', 'Surface', true, (many ? `${ZONE_NAMES[zoneSel]} · ` : '') + (SURFACES[z.preset] ? SURFACES[z.preset].label : ''),
+    chips,
+    tiles,
+    isA && M.preset === 'image' ? fileButton(M.image ? 'Replace image…' : 'Choose image…', 'image/*', false, async (files) => {
+      const id = await storeAsset(files); commit(() => { M.image = id; });
+    }, 'big') : null,
+    orig ? null : color(g !== 'none' ? 'Color 1' : M.preset === 'image' && isA ? 'Tint' : 'Color', () => z.color, (v) => { z.color = v; }),
+    orig ? null : slider(GLOWS.has(z.preset) ? 'Glow' : 'Gloss', () => z.gloss ?? 0.6, (v) => { z.gloss = v; }, { min: 0, max: 1, step: 0.01 }),
+    orig ? null : seg('Colors', GRADS, () => g, (v) => { z.grad = v; if (v !== 'none' && !z.color2) z.color2 = nextColor(p, [z.color]); }),
+    !orig && g !== 'none' ? color('Color 2', () => z.color2 || '#ffffff', (v) => { z.color2 = v; }) : null,
+    !isA ? btns(button('Remove zone ' + ZONE_NAMES[zoneSel], () => { commit(() => removeZone(o, zoneSel)); zoneSel = 0; ctx.refresh(); }, 'danger')) : null,
+    many && zs.slice(1).some((q, i) => q.preset !== zs[0].preset) && !isA ? hint('A zone with its own surface costs one more drawing pass (keep it to a few on a phone).') : null));
+  // pattern of the selected zone
+  const P = z.pattern || defaultPattern(), pk = P.kind || 'none', setP = (f) => { z.pattern = { ...defaultPattern(), ...z.pattern }; f(z.pattern); };
+  const flat = ['dots', 'grid', 'diamonds', 'hexagons', 'stripes', 'waves', 'zigzag'].includes(pk);
+  out.push(lit(fold('pattern', 'Pattern', false, (many ? `${ZONE_NAMES[zoneSel]} · ` : '') + (pk !== 'none' ? label(PATTERNS, pk) : ''),
+    choice(null, PATTERNS, () => pk, (v) => setP((q) => { q.kind = v; if (v !== 'none' && (!q.color || q.color === z.color)) q.color = nextColor(p, [z.color]); })),
+    pk !== 'none' ? color('Pattern color', () => P.color || '#ffffff', (v) => setP((q) => { q.color = v; })) : null,
+    pk !== 'none' ? toggle('Palette colors', () => !!P.multi, (v) => setP((q) => { q.multi = v; })) : null,
+    pk !== 'none' ? slider('Size', () => P.scale ?? 4, (v) => setP((q) => { q.scale = v; }), { min: 0.5, max: 20, step: 0.1, def: 4 }) : null,
+    pk !== 'none' && pk !== 'blotches' && pk !== 'checker' ? slider(pk === 'dots' ? 'Dot size' : pk === 'rings' || pk === 'stripes' || pk === 'waves' || pk === 'zigzag' ? 'Width' : 'Thickness', () => P.thick ?? 0.5, (v) => setP((q) => { q.thick = v; }), { min: 0, max: 1, step: 0.01, def: 0.5 }) : null,
+    pk === 'blotches' ? slider('Amount', () => P.thick ?? 0.5, (v) => setP((q) => { q.thick = v; }), { min: 0, max: 1, step: 0.01, def: 0.5 }) : null,
+    flat ? slider('Angle', () => P.angle || 0, (v) => setP((q) => { q.angle = v; }), { min: -90, max: 90, step: 1, unit: '°', def: 0 }) : null,
+    pk !== 'none' ? hint('Patterns wrap around any shape, imported models too. Palette colors gives each dot, stripe or tile its own palette color.') : null), pk !== 'none'));
+  // split: how the surface divides between the zones
+  if (many) {
+    const S = { ...defaultSplit(), ...(o.split || {}) }, setS = (f) => { o.split = { ...defaultSplit(), ...o.split }; f(o.split); };
+    const SPL = (k) => ({ base: () => S[k], setBase: (oo, v) => setS((q) => { q[k] = v; }), toKey: (oo, v) => v, fromKey: (oo, v) => v, neutral: () => S[k] });
+    const K = (k, build) => keyCtl(ctx, o, 'split.' + k, SPL(k), build);
+    const f = S.kind === 'formula' ? compileFormula(S.formula) : null, sk = S.kind;
+    const counted = !['none', 'height', 'formula'].includes(sk);
+    out.push(fold('split', 'Split', true, sk !== 'none' ? label(SPLITS, sk) : 'Only spots',
+      choice(null, SPLITS, () => sk, (v) => setS((q) => { q.kind = v; if (v === 'slices' || v === 'spiral') q.count = Math.max(2, Math.round(q.count)); })),
+      SPLIT_HINT[sk] ? hint(SPLIT_HINT[sk]) : null,
+      sk === 'formula' ? textInput('Formula', () => S.formula, (v) => setS((q) => { q.formula = v; })) : null,
+      sk === 'formula' ? (f.error ? el('div', { class: 'ferr' }, '⚠ ' + f.error + ' (the last good formula keeps showing)') : hint('Use x y z (−1…1), h (height 0…1), a (angle around), r (distance from the middle), d (distance from the center), t (seconds), beat, kick; sin cos abs floor fract min max pow noise(x,y,z)…')) : null,
+      counted ? K('count', (get, set) => slider(sk === 'cells' || sk === 'blobs' ? 'Scale' : 'Count', get, set, { min: 1, max: 24, step: sk === 'slices' || sk === 'spiral' ? 1 : 0.1, def: 4 })) : null,
+      sk !== 'none' && sk !== 'cells' && sk !== 'blobs' && sk !== 'formula' && sk !== 'checker' ? slider('Angle', () => S.angle, (v) => setS((q) => { q.angle = v; }), { min: -90, max: 90, step: 1, unit: '°', def: 0 }) : null,
+      sk !== 'none' ? K('twist', (get, set) => slider('Twist', get, set, { min: -3, max: 3, step: 0.01, def: 0 })) : null,
+      sk !== 'none' ? slider('Soft edge', () => S.edge, (v) => setS((q) => { q.edge = v; }), { min: 0, max: 1, step: 0.01, def: 0 }) : null,
+      sk !== 'none' ? more('split',
+        slider('Wobble', () => S.wobble, (v) => setS((q) => { q.wobble = v; }), { min: 0, max: 1, step: 0.01, def: 0 }),
+        sk !== 'cells' && sk !== 'checker' ? slider('Uneven', () => S.random, (v) => setS((q) => { q.random = v; }), { min: 0, max: 1, step: 0.01, def: 0 }) : null,
+        K('shift', (get, set) => slider('Shift', get, set, { min: -4, max: 4, step: 0.01, def: 0 })),
+        slider('Move', () => S.move, (v) => setS((q) => { q.move = v; }), { min: -2, max: 2, step: 0.01, unit: '/bar', def: 0 }),
+        seg('Order', [['cycle', 'A B C A B C'], ['random', 'Random']], () => S.order, (v) => setS((q) => { q.order = v; })),
+        slider('Seam', () => S.seam, (v) => setS((q) => { q.seam = v; }), { min: 0, max: 1, step: 0.01, def: 0 }),
+        S.seam > 0 ? color('Seam color', () => S.seamColor || '#111111', (v) => setS((q) => { q.seamColor = v; })) : null,
+        hint('Shift slides the split along (◆ keys it at cues); Move keeps it sliding with the beat. Count, Twist and Shift can also follow an LFO.')) : null));
+  }
+  // spots
+  const spots = o.spots || [];
+  const placing = ctx.ui.spotMode && ctx.ui.spotMode.id === o.id;
+  out.push(lit(fold('spots', 'Spots', false, spots.length ? `${spots.length}` : '',
+    btns(button(placing ? '✓ Done placing' : '＋ Tap to place spots', () => {
+      if (placing) ctx.ui.spotMode = null;
+      else ctx.ui.spotMode = { id: o.id, zone: many ? Math.max(1, zoneSel) : -1, det: D.kind !== 'none' && (D.where || 'all') === 'spots' };
+      ctx.refresh();
+    }, placing ? 'primary' : '')),
+    placing ? hint(`Tap the object to drop a spot (up to ${MAX_SPOTS}).`) : null,
+    ...spots.map((sp, i) => el('div', { class: 'spotrow' },
+      el('div', { class: 'spothead' }, el('b', {}, `Spot ${i + 1}`), el('span', { class: 'grow' }),
+        tipBtn(icon('x', 14), 'Remove spot', () => commit(() => { o.spots.splice(i, 1); }), 'icon')),
+      seg('Paints', [[-1, 'Nothing'], ...zs.map((q, k) => [k, ZONE_NAMES[k]])], () => sp.zone ?? -1, (v) => { sp.zone = v; }),
+      D.kind !== 'none' && DETAIL_KIND[D.kind] === '3d' ? toggle('Grows ' + label(DETAILS, D.kind).toLowerCase(), () => !!sp.det, (v) => { sp.det = v; }) : null,
+      slider('Size', () => sp.r, (v) => { sp.r = v; }, { min: 0.05, max: 1.2, step: 0.01, def: 0.25 }))),
+    spots.length ? null : hint('Spots paint a zone or grow spikes / studs in a round patch exactly where you tap.')), spots.length > 0));
+  // detail (one kind per object) and where it grows
+  if (M.preset !== 'original') {
+    const kind = DETAIL_KIND[D.kind], on = D.kind !== 'none', where = D.where || 'all';
+    out.push(lit(fold('detail', 'Detail', false, on ? label(DETAILS, D.kind) : '',
+      choice(null, DETAILS.filter(([k]) => DETAIL_KIND[k] !== 'paint' || D.kind === k), () => D.kind, (v) => { D.kind = v; if (DETAIL_KIND[v] === '3d' && D.scale > 10) D.scale = 6; }),
+      DETAIL_HINT[D.kind] ? hint(DETAIL_HINT[D.kind]) : null,
+      on ? slider(kind === 'paint' ? 'Size' : 'Scale', () => D.scale, (v) => { D.scale = v; }, { min: 0.5, max: 16, step: 0.1 }) : null,
+      on ? slider(kind === '3d' ? 'Length' : kind === 'paint' ? 'Amount' : 'Strength', () => D.strength, (v) => { D.strength = v; }, { min: 0, max: kind === 'paint' ? 1 : 1.5, step: 0.01 }) : null,
+      kind === '3d' ? seg('Where', [['all', 'All over'], ...(many ? [['zones', 'By zone']] : []), ['spots', 'Spots']], () => where, (v) => {
+        D.where = v;
+        if (v === 'spots') { if (!(o.spots || []).length) ctx.ui.spotMode = { id: o.id, zone: -1, det: true }; for (const sp of o.spots || []) sp.det = true; }
+      }) : null,
+      kind === '3d' && where === 'zones' ? el('div', { class: 'chips' }, ...zs.map((q, k) => el('button', { class: 'chip2' + (q.det === false ? '' : ' on'), onclick: () => commit(() => { q.det = q.det === false; }) }, (q.det === false ? '' : '✓ ') + 'Zone ' + ZONE_NAMES[k]))) : null,
+      kind === '3d' && where === 'spots' ? hint(spots.length ? 'Grows only on spots with “Grows” on (Spots section).' : 'Tap the object to place spots where it should grow.') : null,
+      kind === 'paint' ? color('Second color', () => D.color || '#ffffff', (v) => { D.color = v; }) : null,
+      kind === '3d' ? toggle('Grow with the hats', () => !!D.react, (v) => { D.react = v; }) : null), on));
+  }
+  return out;
+}
 // Painted backgrounds: four colors and how fast the paint flows.
 const paletteCols = (p, w) => { const P = p.look.palette && p.look.palette.length >= 2 ? p.look.palette : [w.bgTop, w.bgBottom, '#ffffff']; return [0, 1, 2, 3].map((i) => P[i % P.length]); };
 function paintedControls(p, w) {

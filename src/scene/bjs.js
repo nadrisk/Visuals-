@@ -47,6 +47,7 @@ import '@babylonjs/core/Rendering/geometryBufferRendererSceneComponent.js';
 import '@babylonjs/core/Rendering/depthRendererSceneComponent.js';
 import '@babylonjs/core/PostProcesses/RenderPipeline/postProcessRenderPipelineManagerSceneComponent.js';
 import '@babylonjs/core/Materials/Textures/Loaders/envTextureLoader.js';
+import '@babylonjs/core/Culling/ray.js'; // scene.pick: tap to select, tap to place spots
 import '@babylonjs/core/Engines/Extensions/engine.dynamicTexture.js';
 import '@babylonjs/core/Engines/Extensions/engine.renderTarget.js';
 import '@babylonjs/core/Engines/Extensions/engine.renderTargetCube.js';

@@ -69,7 +69,8 @@ export function lfoTargets(project, tab = 'all', objId = null) {
     if ((o.fx || []).some((f) => f.type === 'slice')) out.push([`obj.${id}.separate`, `${pre}Slice separate`], [`obj.${id}.focus`, `${pre}Slice focus (sweeps along)`], [`obj.${id}.shift`, `${pre}Slice shift`]);
     if ((o.fx || []).some((f) => f.type === 'deform')) out.push([`obj.${id}.deform`, `${pre}Deform amount`]);
     if (o.shape === 'bloom' || (o.fx || []).some((f) => f.type === 'bloom')) out.push([`obj.${id}.bloom`, `${pre}Bloom amount`]);
-    if (o.detail && o.detail.kind && o.detail.kind !== 'none') out.push([`obj.${id}.detail`, `${pre}Detail amount`]);
+    if (o.material && o.material.detail && o.material.detail.kind !== 'none') out.push([`obj.${id}.detail`, `${pre}Detail amount`]);
+    if (o.split && o.split.kind && o.split.kind !== 'none' && (o.zones || []).length) out.push([`obj.${id}.splitShift`, `${pre}Split shift`], [`obj.${id}.splitTwist`, `${pre}Split twist`], [`obj.${id}.splitCount`, `${pre}Split count`]);
   }
   if (want('look')) out.push(['look.hue', 'Hue shift (everything)'], ['look.bghue', 'Hue shift (background)'], ['grade.exposure', 'Exposure'], ['grade.saturation', 'Saturation'],
     ['grade.warmth', 'Warmth'], ['grade.contrast', 'Contrast'], ['grade.vignette', 'Vignette']);

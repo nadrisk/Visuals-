@@ -3,7 +3,7 @@ import {
   Undo2, Redo2, Menu, Play, Pause, SkipBack, Music, Rotate3d, Sparkles, Maximize, Minimize, Box, Palette, Sun, Video, Upload,
   ChevronRight, Eye, EyeOff, Copy, Trash2, Plus, X, Power, CircleHelp, Diamond, DiamondPlus, ChevronLeft, ChevronsDownUp,
   Shapes, Type, Mountain, Layers, Move3d, Wand, Activity, Waves, Lightbulb, Clapperboard, Film, Grip, Keyboard,
-  Paintbrush, Droplet, Group, ChevronUp, ChevronDown, Sliders, Hexagon, Scan, Zap, Check,
+  Paintbrush, Droplet, Group, ChevronUp, ChevronDown, Sliders, Hexagon, Scan, Zap, Check, Grid3x3, Columns3, MapPin,
 } from 'lucide';
 
 const SET = {
@@ -13,7 +13,7 @@ const SET = {
   key: Diamond, addcue: DiamondPlus, prev: ChevronLeft, next: ChevronRight, collapse: ChevronsDownUp, shapes: Shapes,
   text: Type, model: Mountain, layers: Layers, place: Move3d, fx: Wand, lfo: Activity, wave: Waves, bulb: Lightbulb,
   cue: Clapperboard, film: Film, grip: Grip, keyboard: Keyboard, surface: Paintbrush, color: Droplet, cluster: Group,
-  up: ChevronUp, down: ChevronDown, sliders: Sliders, detail: Hexagon, glitch: Scan, zap: Zap, check: Check,
+  up: ChevronUp, down: ChevronDown, sliders: Sliders, detail: Hexagon, glitch: Scan, zap: Zap, check: Check, pattern: Grid3x3, split: Columns3, pin: MapPin,
 };
 const NS = 'http://www.w3.org/2000/svg';
 

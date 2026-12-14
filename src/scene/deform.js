@@ -5,6 +5,7 @@ import { MaterialPluginBase, Matrix, RegisterClass } from './bjs.js';
 import { trig } from './rhythm.js';
 import { keyValue } from './motion.js';
 import { modV } from './lfo.js';
+import { PAINT_UNIFORMS, PAINT_DECL, paintFns, PAINT_FRAG_FNS, PAINT_FRAG } from './paint.js';
 
 export const DEFORMS = [['twist', 'Twist'], ['bend', 'Bend'], ['bulge', 'Bulge'], ['melt', 'Melt'], ['wobble', 'Wobble']];
 export const DEFORM_HINT = {
@@ -80,6 +81,11 @@ float dfDet(vec3 q) {
   if (dfC.x < 1.5) return dfC.y * cell * 1.4 * pow(max(0.0, 1.0 - d / 0.42), 1.6);
   return dfC.y * cell * 0.42 * sqrt(max(0.0, 1.0 - (d / 0.4) * (d / 0.4)));
 }
+#ifdef PAINT
+#define DFDET(q) (dfDet(q) * pzDetMask((q) / dfH.y))
+#else
+#define DFDET(q) dfDet(q)
+#endif
 vec3 dfApply(vec3 q) {
   if (dfB.x > 0.0) q = dfBloom(q);
   float k = dfP.x, a = dfP.y, ph = dfP.z; vec3 h = dfH; float y = q.y / h.y;
@@ -109,12 +115,12 @@ const GLSL_MAIN = `
 #else
   vec3 dn = normalize(dq + 1e-5);
 #endif
-  vec3 p0 = dfApply(dq + dn * dfDet(dq));
+  vec3 p0 = dfApply(dq + dn * DFDET(dq));
 #ifdef NORMAL
   vec3 t1 = normalize(cross(dn, abs(dn.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), t2 = cross(dn, t1);
   float e = dfC.x > 0.5 ? 0.0015 : 0.004;
   vec3 q1 = dq + t1 * e, q2 = dq + t2 * e;
-  vec3 nn = cross(dfApply(q1 + dn * dfDet(q1)) - p0, dfApply(q2 + dn * dfDet(q2)) - p0);
+  vec3 nn = cross(dfApply(q1 + dn * DFDET(q1)) - p0, dfApply(q2 + dn * DFDET(q2)) - p0);
   if (dot(nn, nn) > 1e-16) normalUpdated = normalize(mat3(dfInv) * normalize(nn));
 #endif
   positionUpdated = (dfInv * vec4(p0, 1.0)).xyz;
@@ -123,6 +129,14 @@ const GLSL_MAIN = `
 `;
 // Painted patterns (stripes, moiré lines) in a second color, in object space.
 const PAT_VERT = `
+#ifdef PAINT
+vPzPos = (dfRel * vec4(position, 1.0)).xyz / dfH.y;
+#ifdef NORMAL
+vPzNrm = mat3(dfRel) * normal;
+#else
+vPzNrm = vPzPos;
+#endif
+#endif
 #ifdef PATTERN
 vPtPos = (dfRel * vec4(position, 1.0)).xyz / dfH.y;
 #endif
@@ -137,13 +151,62 @@ const PAT_FRAG = `
 }
 #endif
 `;
+// Toon: the light on the surface is cut into three flat bands of the surface color, plus a hard
+// white highlight; no reflections.
+const TOON_FRAG = `
+#ifdef RAINBOW
+{
+  // thin-film style rainbow: hue follows the viewing angle (and the position, for foil and oil)
+  float rv = 1.0 - abs(dot(normalW, viewDirectionW));
+  if (rbA.x > 3.5) { finalEmissive *= 0.5 + 1.8 * pow(1.0 - rv, 2.0); finalEmissive += vec3(0.6) * pow(1.0 - rv, 6.0) * dot(finalEmissive, vec3(0.3)); } else {
+  vec3 rp = vPositionW * rbA.z;
+  float rt = rv * 1.6;
+  if (rbA.x > 1.5 && rbA.x < 2.5) rt += dot(floor(rp * 2.0) / 2.0, vec3(0.37, 0.53, 0.21)) + rv;
+  else if (rbA.x > 2.5) rt += sin(rp.x * 1.7 + sin(rp.y * 2.3 + rp.z)) * 0.6;
+  vec3 rc = 0.5 + 0.5 * cos(6.28318 * (rt + vec3(0.0, 0.33, 0.67)));
+  vec3 rk = mix(vec3(1.0), rc * 1.6, rbA.y);
+  // let the surface color (and painted zones / patterns) show through the sheen
+  vec3 rAlb = rbAlb / max(max(rbAlb.r, max(rbAlb.g, rbAlb.b)), 1e-3);
+  rAlb = clamp(mix(vec3(dot(rAlb, vec3(0.33))), rAlb, 1.8), 0.0, 1.0); // pastel surface colors still read
+#ifdef PAINT
+  rk = mix(vec3(1.0), rc * 1.5, rbA.y * 0.4) * rAlb * (0.6 + 0.8 * dot(rbAlb, vec3(0.33))); // zones and patterns stay readable
+#else
+  rk *= mix(vec3(1.0), rAlb, 0.8);
+#endif
+#ifdef REFLECTION
+  finalRadianceScaled *= rk;
+#endif
+#ifdef SPECULARTERM
+  finalSpecularScaled *= rk;
+#endif
+  finalDiffuse *= mix(vec3(1.0), rc * 1.3, rbA.y * 0.5);
+  }
+}
+#endif
+#ifdef TOON
+{
+  vec3 tAlb = max(surfaceAlbedo, vec3(1e-3));
+  float tl = dot(finalDiffuse / tAlb, vec3(0.3333));
+  float tb = tl < 0.12 ? 0.38 : tl < 0.55 ? 0.68 : 1.0;
+  finalDiffuse = surfaceAlbedo * tb; finalAmbient = vec3(0.0);
+#ifdef REFLECTION
+  finalIrradiance = surfaceAlbedo * 0.18; finalRadianceScaled = vec3(0.0);
+#endif
+#ifdef SPECULARTERM
+  finalSpecularScaled = vec3(step(0.35, dot(finalSpecularScaled, vec3(0.3333))) * 0.9);
+#endif
+}
+#endif
+`;
 const UNIFORMS = 'uniform mat4 dfRel;\nuniform mat4 dfInv;\nuniform vec3 dfH;\nuniform vec4 dfP;\nuniform vec2 dfDir;\nuniform vec4 dfA;\nuniform vec4 dfB;\nuniform vec4 dfC;\nuniform vec4 ptA;\nuniform vec3 ptCol;\n';
 
-const I = Matrix.Identity();
+const I = Matrix.Identity(), tmpM = new Matrix();
 export class DeformPlugin extends MaterialPluginBase {
   constructor(material) {
-    super(material, 'Deform', 150, { DEFORM: false, PATTERN: false });
-    this._on = false; this._pat = false;
+    super(material, 'Deform', 150, { DEFORM: false, PATTERN: false, TOON: false, RAINBOW: false, PAINT: false, PZFORM: 0 });
+    this.pv = null; this.pass = [0, 1, 0, 0]; this.formula = null; this.fid = 0;
+    this.rb = [0, 0, 1, 0];
+    this._on = false; this._pat = false; this._toon = false;
     this.h = [0.5, 0.5, 0.5]; this.p = [0, 0, 0, 0]; this.dir = [1, 0]; this.a = [0, 0, 0, 6]; this.b = [0, 0, 0, 0]; this.c = [0, 0, 4, 0];
     this.pa = [0, 4, 0, 0]; this.pc = [1, 1, 1];
     this._enable(true);
@@ -152,18 +215,38 @@ export class DeformPlugin extends MaterialPluginBase {
   set on(v) { if (v !== this._on) { this._on = v; this.markAllDefinesAsDirty(); } }
   get pat() { return this._pat; }
   set pat(v) { if (v !== this._pat) { this._pat = v; this.markAllDefinesAsDirty(); } }
+  get toon() { return this._toon; }
+  set toon(v) { if (v !== this._toon) { this._toon = v; this.markAllDefinesAsDirty(); } }
   getClassName() { return 'DeformPlugin'; }
-  prepareDefines(defines) { defines.DEFORM = this._on; defines.PATTERN = this._pat; }
+  get rainbow() { return this.rb[0] > 0; }
+  setRainbow(v) { const was = this.rb[0] > 0; this.rb = v || [0, 0, 1, 0]; if (was !== this.rb[0] > 0) this.markAllDefinesAsDirty(); }
+  // paint values (see paint.js) or null; pass = [this pass, number of passes, original material, controls emissive]
+  setPaint(v, pass) {
+    const was = !!this.pv, fid = v ? v.fid : 0;
+    this.pv = v; if (pass) this.pass = pass;
+    if (v && v.fid !== this.fid) this.formula = v.formula;
+    if (was !== !!v || fid !== this.fid) { this.fid = fid; this.markAllDefinesAsDirty(); }
+  }
+  prepareDefines(defines) { defines.DEFORM = this._on; defines.PATTERN = this._pat; defines.TOON = this._toon; defines.RAINBOW = this.rb[0] > 0; defines.PAINT = !!this.pv; defines.PZFORM = this.pv ? this.fid : 0; }
   getUniforms() {
     return {
       ubo: [{ name: 'dfRel', size: 16, type: 'mat4' }, { name: 'dfInv', size: 16, type: 'mat4' }, { name: 'dfH', size: 3, type: 'vec3' }, { name: 'dfP', size: 4, type: 'vec4' }, { name: 'dfDir', size: 2, type: 'vec2' },
-        { name: 'dfA', size: 4, type: 'vec4' }, { name: 'dfB', size: 4, type: 'vec4' }, { name: 'dfC', size: 4, type: 'vec4' }, { name: 'ptA', size: 4, type: 'vec4' }, { name: 'ptCol', size: 3, type: 'vec3' }],
-      vertex: '#if defined(DEFORM) || defined(PATTERN)\n' + UNIFORMS + '#endif\n',
-      fragment: '#ifdef PATTERN\nuniform vec4 ptA;\nuniform vec3 ptCol;\n#endif\n',
+        { name: 'dfA', size: 4, type: 'vec4' }, { name: 'dfB', size: 4, type: 'vec4' }, { name: 'dfC', size: 4, type: 'vec4' }, { name: 'ptA', size: 4, type: 'vec4' }, { name: 'ptCol', size: 3, type: 'vec3' }, { name: 'rbA', size: 4, type: 'vec4' }, ...PAINT_UNIFORMS.map(([name, size, type]) => ({ name, size, type }))],
+      vertex: '#if defined(DEFORM) || defined(PATTERN) || defined(PAINT)\n' + UNIFORMS + '#endif\n#ifdef PAINT\n' + PAINT_DECL + '#endif\n',
+      fragment: '#ifdef PATTERN\nuniform vec4 ptA;\nuniform vec3 ptCol;\n#endif\n#ifdef RAINBOW\nuniform vec4 rbA;\n#endif\n#ifdef PAINT\n' + PAINT_DECL + '#endif\n',
     };
   }
   bindForSubMesh(ubo, scene, engine, subMesh) {
-    if (!this._on && !this._pat) return;
+    if (this.rb[0] > 0) ubo.updateFloat4('rbA', this.rb[0], this.rb[1], this.rb[2], this.rb[3]);
+    if (this.pv) {
+      const v = this.pv, M = (name, a) => { Matrix.FromArrayToRef(a, 0, tmpM); ubo.updateMatrix(name, tmpM); }, V = (name, a) => ubo.updateFloat4(name, a[0], a[1], a[2], a[3]);
+      M('pzA', v.zA); M('pzB', v.zB); M('pzP', v.zP); M('pzQ', v.zQ); M('pzPal', v.pal); M('pSp0', v.sp0); M('pSp1', v.sp1);
+      V('pzE', v.zE); V('pzK', v.zK); V('pzDet', v.zDet); V('pzPass', v.zonePass || [0, 0, 0, 0]);
+      V('psA', v.sA); V('psB', v.sB); V('psC', v.sC); V('psD', [v.sD[0], v.sD[1], this.pass[0], this.pass[1]]); V('psE', [this.pass[2], this.pass[3], 0, 0]);
+      ubo.updateFloat3('psS', v.seam[0], v.seam[1], v.seam[2]);
+      V('pSpZ', v.spZ); V('pSpZ2', v.spZ2); V('pSpD', v.spD); V('pSpD2', v.spD2);
+    }
+    if (!this._on && !this._pat && !this.pv) return;
     const mesh = subMesh.getMesh(), r = (mesh && mesh._dfRel) || null;
     ubo.updateMatrix('dfRel', r ? r[0] : I); ubo.updateMatrix('dfInv', r ? r[1] : I);
     ubo.updateFloat3('dfH', this.h[0], this.h[1], this.h[2]);
@@ -174,8 +257,15 @@ export class DeformPlugin extends MaterialPluginBase {
     ubo.updateFloat4('ptA', this.pa[0], this.pa[1], this.pa[2], this.pa[3]); ubo.updateFloat3('ptCol', this.pc[0], this.pc[1], this.pc[2]);
   }
   getCustomCode(type) {
-    if (type === 'vertex') return { CUSTOM_VERTEX_DEFINITIONS: GLSL_FN + '#ifdef PATTERN\nvarying vec3 vPtPos;\n#endif\n', CUSTOM_VERTEX_UPDATE_NORMAL: GLSL_MAIN, CUSTOM_VERTEX_MAIN_END: PAT_VERT };
-    if (type === 'fragment') return { CUSTOM_FRAGMENT_DEFINITIONS: '#ifdef PATTERN\nvarying vec3 vPtPos;\n#endif\n', CUSTOM_FRAGMENT_UPDATE_ALPHA: PAT_FRAG };
+    const pz = '#ifdef PAINT\nvarying vec3 vPzPos;\nvarying vec3 vPzNrm;\n#endif\n' + paintFns(this.formula);
+    if (type === 'vertex') return { CUSTOM_VERTEX_DEFINITIONS: pz + GLSL_FN + '#ifdef PATTERN\nvarying vec3 vPtPos;\n#endif\n', CUSTOM_VERTEX_UPDATE_NORMAL: GLSL_MAIN, CUSTOM_VERTEX_MAIN_END: PAT_VERT };
+    if (type === 'fragment') return {
+      CUSTOM_FRAGMENT_DEFINITIONS: '#ifdef PATTERN\nvarying vec3 vPtPos;\n#endif\n' + pz + PAINT_FRAG_FNS,
+      CUSTOM_FRAGMENT_MAIN_BEGIN: '#ifdef PAINT\nvec3 pzEm = vec3(0.0);\n#endif\n#ifdef RAINBOW\nvec3 rbAlb = vec3(1.0);\n#endif\n',
+      // metals clear their diffuse color later on, so the rainbow keeps a copy of the (painted) color here
+      CUSTOM_FRAGMENT_UPDATE_ALPHA: PAINT_FRAG + PAT_FRAG + '#ifdef RAINBOW\nrbAlb = surfaceAlbedo;\n#endif\n',
+      CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: '#ifdef PAINT\nif (psE.y > 0.5) finalEmissive = pzEm;\n#endif\n' + TOON_FRAG,
+    };
     return null;
   }
 }
