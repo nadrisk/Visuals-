@@ -7,6 +7,7 @@ import { newLightEvent } from './scene/rhythm.js';
 import { MOODS } from './scene/lights.js';
 import { newCue, sortedCues, snapTime, cameraState, autoCues, LENSES, ELEV_MIN, ELEV_MAX } from './scene/camera.js';
 import { World, ASPECTS } from './scene/world.js';
+import { tidyClusters, layoutCluster } from './scene/cluster.js';
 import { separate } from './scene/objects.js';
 import { PANELS, songSheet, fmtTime, fmtDur } from './ui/panels.js';
 import { mountTimeline } from './ui/timeline.js';
@@ -40,13 +41,17 @@ const ctx = {
   duplicate() {
     const o = selected(); if (!o) return;
     const c = { ...JSON.parse(JSON.stringify(o)), id: uid(), name: o.name + ' copy', x: o.x + 0.3 };
+    delete c.cluster; delete c.cl;
     commit((p) => { p.objects.splice(p.objects.indexOf(o) + 1, 0, c); separate(p, world.objects, c.id); });
     ctx.select(c.id);
   },
   remove() {
+    const C = (state.project.clusters || []).find((c) => c.id === state.sel);
+    if (C) { commit((p) => { p.objects = p.objects.filter((x) => x.cluster !== C.id); tidyClusters(p); }); ctx.select(null); return; }
     const o = selected(); if (!o) return;
     commit((p) => {
       p.objects = p.objects.filter((x) => x.id !== o.id);
+      tidyClusters(p); const oc = o.cluster && p.clusters.find((c) => c.id === o.cluster); if (oc) layoutCluster(p, world.objects, oc);
       for (const x of p.objects) if (x.place === 'on' && x.on === o.id) x.place = 'ground'; // whatever sat on it lands on the floor
       for (const c of p.cues) if (c.objs) delete c.objs[o.id];
       separate(p, world.objects);
@@ -441,7 +446,7 @@ function refreshHits() {
 onChange(async (kind) => {
   refreshHits();
   if (kind === 'live') return; // the render loop picks up live changes by itself
-  if (!state.project.objects.find((o) => o.id === state.sel)) state.sel = null;
+  if (!state.project.objects.find((o) => o.id === state.sel) && !(state.project.clusters || []).some((c) => c.id === state.sel)) state.sel = null;
   await world.sync(state.project);
   world.objects.setHighlight(state.sel);
   orbitBtn.classList.toggle('on', state.project.view.orbit);

@@ -113,6 +113,7 @@ export function newProject() {
     emitters: [newEmitter({ place: 'behind', color: '#ffffff', power: 1.1 }), newEmitter({ place: 'side', path: 'orbit', color: '#dfe8ff', power: 0.8, speed: 0.6 })],
     lightEvents: [],
     lfos: [],
+    clusters: [],
     look: { mood: 'studio', keyAngle: -40, keyHeight: 45, brightness: 1, rim: 1, softness: 0.5, shadows: true, shadow: 1, ambient: 1, cm: defaultColorMotion() },
     world: { bg: 'gradient', bgTop: '#3b3946', bgBottom: '#0e0d12', floor: 'gloss', floorColor: '#1b1a21', bgImage: null, bgDim: 1 },
     grade: defaultGrade(),
@@ -135,6 +136,7 @@ export function upgrade(p) {
   p.rig = { ...defaultRig(), ...p.rig };
   p.lightEvents = p.lightEvents || [];
   p.lfos = p.lfos || [];
+  p.clusters = p.clusters || [];
   p.grade = { ...defaultGrade(), ...p.grade };
   p.world = { bgImage: null, bgDim: 1, ...p.world };
   if (!p.emitters) { // the old light rig becomes a matching set of emitters

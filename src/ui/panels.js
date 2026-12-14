@@ -2,7 +2,7 @@
 // Main controls stay open; settings used less often fold away (and the app remembers what you open).
 import { el, row, hint, section, button, slider, seg, tiles, color, toggle, select, textInput, dial, fileButton, fold, more, choice, fxCard, keyButton, setFold } from './dom.js';
 import { floorPad } from './floorpad.js';
-import { state, commit, live, settle, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
+import { state, commit, live, settle, quiet, selected, selectedCue, selectedEvent, newObject, uid, duration } from '../core/state.js';
 import { RHYTHMS, RHYTHM_HINT, TRIGGERS, EVENT_TYPES, POSITIONS } from '../scene/rhythm.js';
 import { SETUPS, PLACES, PATHS, PATH_HINT, GLOWS as EMIT_GLOWS, MAX_EMITTERS, newEmitter } from '../scene/emitters.js';
 import { sortedCues, snapTime, TRANSITIONS, HEIGHTS, LENS_LIST, SHOTS, MOVES, MOVE_HINT, STUTTERS, ELEV_MIN, ELEV_MAX, GLITCHES, GLITCH_HINT, LAYERS, LAYER_HINT, MOSH_DIRS, MOSH_BLOCKS, MOSH_RESETS, KSPINS, SYNCED, CYCLES, CYCLE_HINT, DIRS, VSTYLES } from '../scene/camera.js';
@@ -22,6 +22,7 @@ import { ARRAYS, MAX_COPIES, REACTIONS, REACTION_HINT, keyValue, keyChoice, isKe
 import { EFFECTS, RECIPES, applyRecipe, addFx, removeFx, fxOn } from '../scene/effects.js';
 import { DEFORMS, DEFORM_HINT, deformRange } from '../scene/deform.js';
 import { ARRANGE, arrange } from '../scene/arrange.js';
+import { newCluster, packCluster, layoutCluster, membersOf, clusterOf, tidyClusters, ungroup, MAX_MEMBERS, CL_SPINS } from '../scene/cluster.js';
 import { SHAPES, RATES, MAX_LFOS, newLfo, wave, lfoTargets, lfoTab, TAB_DEFAULT } from '../scene/lfo.js';
 
 const KIND_ICON = { shape: '◆', model: '▲', text: 'T', extrude: '▣' };
@@ -38,13 +39,22 @@ export function objectsPanel(ctx) {
     button('＋ Add', () => addSheet(ctx), 'primary big'),
     el('span', { class: 'grow' }),
     el('label', { class: 'mini' }, el('input', { type: 'checkbox', checked: p.allowOverlap, onchange: (e) => commit((q) => { q.allowOverlap = e.target.checked; separate(q, objs); }) }), ' Allow overlap')));
-  out.push(el('div', { class: 'layers' }, ...p.objects.map((x) =>
-    el('div', { class: 'layer' + (x.id === state.sel ? ' on' : '') + (x.hidden ? ' off' : ''), onclick: () => ctx.select(x.id) },
-      el('i', {}, KIND_ICON[x.kind] || '◆'), el('span', {}, x.name),
-      el('button', { class: 'eye', title: x.hidden ? 'Show' : 'Hide', onclick: (e) => { e.stopPropagation(); commit(() => { x.hidden = !x.hidden; }); } }, x.hidden ? '◌' : '●'))),
-  p.objects.length ? null : hint('Empty scene. Press ＋ Add to start.')));
-  const arrangeAll = p.objects.length > 1 ? fold('arrange', 'Arrange all', false, null,
+  const layer = (x, sub) => el('div', { class: 'layer' + (sub ? ' sub' : '') + (x.id === state.sel ? ' on' : '') + (x.hidden ? ' off' : ''), onclick: () => ctx.select(x.id) },
+    el('i', {}, KIND_ICON[x.kind] || '◆'), el('span', {}, x.name),
+    el('button', { class: 'eye', title: x.hidden ? 'Show' : 'Hide', onclick: (e) => { e.stopPropagation(); commit(() => { x.hidden = !x.hidden; }); } }, x.hidden ? '◌' : '●'));
+  const rows = [], listed = new Set();
+  for (const x of p.objects) {
+    if (listed.has(x.id)) continue;
+    const C = x.cluster && (p.clusters || []).find((q) => q.id === x.cluster);
+    if (!C) { rows.push(layer(x)); continue; }
+    rows.push(el('div', { class: 'layer' + (C.id === state.sel ? ' on' : ''), onclick: () => ctx.select(C.id) }, el('i', {}, '✳'), el('span', {}, C.name), el('small', {}, String(membersOf(p, C).length))));
+    for (const m of membersOf(p, C)) { listed.add(m.id); rows.push(layer(m, true)); }
+  }
+  out.push(el('div', { class: 'layers' }, ...rows, p.objects.length ? null : hint('Empty scene. Press ＋ Add to start.')));
+  const arrangeAll = p.objects.filter((x) => !x.cluster).length > 1 ? fold('arrange', 'Arrange all', false, null,
     el('div', { class: 'chips' }, ...ARRANGE.map(([k, l]) => el('button', { class: 'chip2', onclick: () => commit((q) => arrange(q, objs, k)) }, l)))) : null;
+  const CL = (p.clusters || []).find((q) => q.id === state.sel);
+  if (CL) { out.push(...clusterPanel(ctx, CL)); return out; }
   if (!o) { out.push(hint('Tap an object in the viewer or the list to edit it.'), arrangeAll); return out; }
 
   // name + duplicate / delete in one line, then what is keyed at the current cue
@@ -60,7 +70,11 @@ export function objectsPanel(ctx) {
   const sitsOn = (x, id, d = 0) => d < 8 && x.place === 'on' && (x.on === id || sitsOn(p.objects.find((y) => y.id === x.on) || {}, id, d + 1));
   const bases = p.objects.filter((x) => x.id !== o.id && !sitsOn(x, o.id));
   const K = (key, build) => keyCtl(ctx, o, key, PKEYS[key], build);
-  out.push(fold('place', 'Placement', true, null,
+  const myC = clusterOf(p, o);
+  if (myC) out.push(section(null, el('div', { class: 'keyed' }, `✳ Part of ${myC.name}`,
+    button('Edit cluster', () => ctx.select(myC.id)),
+    button('Take out', () => commit((q) => { const C = clusterOf(q, o); layoutCluster(q, objs, C); delete o.cluster; if (o.cl) { o.tilt = [o.cl.rx, o.cl.rz]; delete o.cl; } o.x += 0.4; tidyClusters(q); separate(q, objs, o.id); })))));
+  else out.push(fold('place', 'Placement', true, null,
     seg(null, [['ground', 'Ground'], ['float', 'Float'], ...(bases.length ? [['on', 'On top']] : [])], () => o.place, (v) => {
       if (v === 'on' && !bases.some((x) => x.id === o.on)) o.on = bases[0].id;
       o.place = v; sep(); }),
@@ -288,6 +302,71 @@ function effectSheet(ctx, o, sep) {
     btns(button('Close', ctx.closeOverlay))), true);
 }
 
+// ---- Cluster: random collage pieces ----
+const CL_SHAPES = ['sphere', 'box', 'torus', 'knot', 'cylinder', 'cone', 'capsule', 'gem'];
+const CL_SURFACES = ['chrome', 'lacquer', 'jelly', 'iridescent', 'glass', 'rubber', 'pearl', 'oilslick', 'flesh', 'neon', 'matte'];
+const CL_DETAILS = ['stripes', 'spikes', 'moire', 'scales', 'studs'];
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+function randomPiece(p) {
+  const pal = p.look.palette && p.look.palette.length >= 2 ? p.look.palette : ['#ff2d6a', '#ffd23a', '#2d5bff', '#c6ff1a', '#ff7ad0', '#1affc8'];
+  const surf = pick(CL_SURFACES.filter((k) => SURFACES[k])), o = newObject('shape', { shape: pick(CL_SHAPES), size: Math.round((0.45 + Math.random() * 0.55) * 100) / 100,
+    material: { preset: surf, color: pick(pal), gloss: 0.6 + Math.random() * 0.35 } });
+  o.material.detail = { kind: Math.random() < 0.35 ? pick(CL_DETAILS) : 'none', scale: 3 + Math.round(Math.random() * 5), strength: 0.6 };
+  return o;
+}
+function rerollPiece(p, o) { const r = randomPiece(p); o.material = r.material; }
+async function addCluster(ctx, n) {
+  const p = state.project, objs = ctx.world.objects;
+  let right = 0; for (const o of p.objects) if (!o.hidden) right = Math.max(right, o.x + objs.footprint(o).r);
+  const C = newCluster({ name: `Cluster ${(p.clusters || []).length + 1}`, x: p.objects.length ? Math.round((right + 1.4) * 100) / 100 : 0 });
+  const pieces = Array.from({ length: n }, () => Object.assign(randomPiece(p), { cluster: C.id }));
+  pieces.forEach((o, i) => { o.name = `${o.name} ${i + 1}`; });
+  commit((q) => { q.clusters = q.clusters || []; q.clusters.push(C); q.objects.push(...pieces); packCluster(q, objs, C); });
+  await ctx.world.sync(state.project);
+  quiet((q) => { const c = q.clusters.find((x) => x.id === C.id); if (c) packCluster(q, objs, c); }); // real sizes are known now
+  ctx.select(C.id);
+}
+
+function clusterPanel(ctx, C) {
+  const p = state.project, objs = ctx.world.objects, list = membersOf(p, C), out = [];
+  const re = () => layoutCluster(state.project, objs, C);
+  const name = el('input', { value: C.name });
+  name.addEventListener('change', () => commit(() => { C.name = name.value || C.name; }));
+  out.push(el('div', { class: 'objhead' }, name,
+    button('Ungroup', () => { commit((q) => { ungroup(q, objs, C); }); ctx.select(null); }),
+    button('🗑', () => { if (!confirm(`Delete ${C.name} and its ${list.length} pieces?`)) return; commit((q) => { q.objects = q.objects.filter((x) => x.cluster !== C.id); for (const c of q.cues) if (c.objs) { delete c.objs[C.id]; for (const m of list) delete c.objs[m.id]; } tidyClusters(q); }); ctx.select(null); }, 'danger')));
+  const SPK = { base: (c) => c.spacing, setBase: (c, v) => { c.spacing = v; re(); }, toKey: (c, v) => v, fromKey: (c, k) => k, neutral: (c) => c.spacing };
+  out.push(fold('cluster', 'Cluster', true, `${list.length} pieces`,
+    floorPad(ctx),
+    row('Pieces', el('div', { class: 'stepper' },
+      button('−', () => commit((q) => { if (list.length <= 2) return; const last = list[list.length - 1]; q.objects = q.objects.filter((x) => x.id !== last.id); packCluster(q, objs, C); })),
+      el('b', {}, String(list.length)),
+      button('＋', async () => {
+        if (list.length >= MAX_MEMBERS) return;
+        const o = Object.assign(randomPiece(p), { cluster: C.id }); o.name = `${o.name} ${list.length + 1}`;
+        commit((q) => { q.objects.push(o); packCluster(q, objs, C); });
+        await ctx.world.sync(state.project); quiet((q) => packCluster(q, objs, C)); ctx.refresh();
+      }))),
+    keyCtl(ctx, C, 'spacing', SPK, (get, set) => slider('Spacing', get, set, { min: -0.5, max: 2, step: 0.01 })),
+    slider('Size', () => C.size, (v) => { const k = v / C.size; for (const m of list) m.size = Math.round(m.size * k * 1000) / 1000; C.size = v; re(); }, { min: 0.3, max: 3, step: 0.01 }),
+    dial('Turn', () => C.turn, (v) => { C.turn = v; re(); }, { snap: () => !ctx.ui.freeTurn }),
+    btns(button('🎲 Shuffle', () => commit((q) => { C.seed = Math.floor(Math.random() * 1e6); packCluster(q, objs, C); })),
+      button('🎨 Mix surfaces', () => commit((q) => { for (const m of membersOf(q, C)) rerollPiece(q, m); }))),
+    hint('Spacing below 0 pushes the pieces into each other; above 0 they float apart. Tap a piece in the list to change its surface or add effects.'),
+    more('cluster',
+      slider('Height', () => C.lift, (v) => { C.lift = v; re(); }, { min: 0, max: 3, step: 0.01 }),
+      seg('Spin', CL_SPINS, () => C.spin || 0, (v) => { C.spin = v; }),
+      slider('Burst', () => C.burst || 0, (v) => { C.burst = v; }, { min: 0, max: 1, step: 0.01 }),
+      (C.burst || 0) > 0 ? seg('On', TRIGGERS, () => C.on || 'kick', (v) => { C.on = v; }) : null,
+      hint('Spin: one full turn per N bars. Burst: the pieces jump apart on each hit.'))));
+  const free = p.objects.filter((x) => !x.cluster);
+  if (free.length && list.length < MAX_MEMBERS) out.push(fold('cljoin', 'Add your objects', false, null,
+    el('div', { class: 'chips' }, ...free.map((x) => el('button', { class: 'chip2', onclick: () => commit((q) => { x.cluster = C.id; packCluster(q, objs, C); }) }, '＋ ' + x.name))),
+    hint('Glues one of your own objects into this cluster.')));
+  out.push(lfoSection('obj', C.id));
+  return out;
+}
+
 function addSheet(ctx) {
   const add = (o) => { ctx.closeOverlay(); ctx.add(o); };
   const sheet = el('div', { class: 'sheet' },
@@ -295,6 +374,11 @@ function addSheet(ctx) {
     el('h4', {}, 'Shapes'),
     el('div', { class: 'tiles icons' }, ...SHAPE_TILES.map(([s, ic]) =>
       el('button', { class: 'tile', onclick: () => add(newObject('shape', { shape: s })) }, el('b', {}, ic), el('span', {}, newObject('shape', { shape: s }).name)))),
+    el('h4', {}, 'Collage'),
+    el('div', { class: 'tiles icons' },
+      el('button', { class: 'tile', onclick: () => { ctx.closeOverlay(); addCluster(ctx, 6); } }, el('b', {}, '✳'), el('span', {}, 'Cluster')),
+      el('button', { class: 'tile', onclick: () => { ctx.closeOverlay(); addCluster(ctx, 10); } }, el('b', {}, '❋'), el('span', {}, 'Big cluster'))),
+    hint('A collage of random shapes glued together. Spacing pulls them apart.'),
     el('h4', {}, 'Text & images'),
     el('div', { class: 'tiles icons' },
       el('button', { class: 'tile', onclick: () => add(newObject('text', { text: 'TEXT' })) }, el('b', {}, 'T'), el('span', {}, '3D text')),
@@ -665,7 +749,8 @@ const LFO_HINT = {
 };
 function lfoSection(tab, objId = null) {
   const p = state.project, targets = lfoTargets(p, tab, objId);
-  const mine = p.lfos.filter((l) => lfoTab(l.target) === tab && (!objId || l.target.startsWith(`obj.${objId}.`)));
+  const pre = objId && objId.startsWith('cl') && (p.clusters || []).some((C) => C.id === objId) ? 'cl' : 'obj';
+  const mine = p.lfos.filter((l) => lfoTab(l.target) === tab && (!objId || l.target.startsWith(`${pre}.${objId}.`)));
   const items = mine.map((l, i) => {
     const known = targets.some(([v]) => v === l.target);
     return el('div', { class: 'embody' },
@@ -680,7 +765,7 @@ function lfoSection(tab, objId = null) {
         slider('Phase', () => l.phase, (v) => { l.phase = v; }, { min: 0, max: 1, step: 0.01 })),
       btns(button('Remove', () => commit(() => { p.lfos.splice(p.lfos.indexOf(l), 1); }), 'danger')));
   });
-  const first = objId ? `obj.${objId}.size` : TAB_DEFAULT[tab];
+  const first = objId ? (pre === 'cl' ? `cl.${objId}.spacing` : `obj.${objId}.size`) : TAB_DEFAULT[tab];
   return fold('lfos-' + tab, 'LFOs', false, mine.length ? String(mine.length) : '',
     mine.length ? null : hint(LFO_HINT[tab]),
     ...items,

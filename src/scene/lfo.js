@@ -45,7 +45,7 @@ export const modUp = (mods, key) => (mods && mods[key] ? mods[key].v + mods[key]
 // Which tab an LFO lives in, from its target.
 export function lfoTab(target) {
   const k = (target || '').split('.')[0];
-  return k === 'obj' ? 'obj' : k === 'em' || k === 'light' ? 'light' : k === 'grade' || k === 'look' ? 'look' : 'cam';
+  return k === 'obj' || k === 'cl' ? 'obj' : k === 'em' || k === 'light' ? 'light' : k === 'grade' || k === 'look' ? 'look' : 'cam';
 }
 export const TAB_DEFAULT = { cam: 'cam.roll', look: 'look.hue', light: 'light.key' };
 
@@ -56,6 +56,11 @@ export function lfoTargets(project, tab = 'all', objId = null) {
   const want = (t) => tab === 'all' || tab === t;
   if (want('cam')) out.push(['cam.roll', 'Roll (±45°)'], ['cam.zoom', 'Zoom'], ['cam.orbit', 'Orbit (±90°)'], ['cam.dist', 'Distance'],
     ['cam.height', 'Height (±30°)'], ['cam.tilt', 'Look up (±20°)'], ['cam.glitch', 'Glitch amount']);
+  if (want('obj')) for (const C of project.clusters || []) {
+    if (objId && C.id !== objId) continue;
+    const pre = objId ? '' : `${C.name} · `;
+    out.push([`cl.${C.id}.spacing`, `${pre}Spacing`], [`cl.${C.id}.turn`, `${pre}Turn (±180°)`], [`cl.${C.id}.size`, `${pre}Size`], [`cl.${C.id}.lift`, `${pre}Lift`]);
+  }
   if (want('obj')) for (const o of project.objects) {
     if (objId && o.id !== objId) continue;
     const pre = objId ? '' : `${o.name} · `, id = o.id;
@@ -65,7 +70,6 @@ export function lfoTargets(project, tab = 'all', objId = null) {
     if ((o.fx || []).some((f) => f.type === 'deform')) out.push([`obj.${id}.deform`, `${pre}Deform amount`]);
     if (o.shape === 'bloom') out.push([`obj.${id}.bloom`, `${pre}Bloom amount`]);
     if (o.detail && o.detail.kind && o.detail.kind !== 'none') out.push([`obj.${id}.detail`, `${pre}Detail amount`]);
-    if (o.cluster) out.push([`obj.${id}.spacing`, `${pre}Cluster spacing`]);
   }
   if (want('look')) out.push(['look.hue', 'Hue shift (everything)'], ['look.bghue', 'Hue shift (background)'], ['grade.exposure', 'Exposure'], ['grade.saturation', 'Saturation'],
     ['grade.warmth', 'Warmth'], ['grade.contrast', 'Contrast'], ['grade.vignette', 'Vignette']);

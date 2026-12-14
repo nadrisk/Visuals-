@@ -13,6 +13,7 @@ import { setEvolve } from './evolve.js';
 import { modV, modUp, lfoMods } from './lfo.js';
 import { activeArray, activeMotion, activeSlice, activeDeform, activeEcho } from './effects.js';
 import { deformOf, deformValues, detailValues } from './deform.js';
+import { memberPose } from './cluster.js';
 import { flowColors, along, hueTurn } from './colormotion.js';
 import { sliceLayout, pieceMotion, pieceColors, slicePalette, SliceCapPlugin, MAX_PIECES, PIECE_BUDGET } from './slice.js';
 import { trig } from './rhythm.js';
@@ -22,7 +23,7 @@ const D2R = Math.PI / 180;
 // Put a unit (object, copy or echo) where poses() says.
 function place(node, p) {
   node.setEnabled(p.sz > 1e-3); if (!(p.sz > 1e-3)) return;
-  node.scaling.setAll(p.sz); node.rotation.set(0, p.ry, 0); node.position.set(p.x, p.y, p.z);
+  node.scaling.setAll(p.sz); node.rotation.set(p.rx || 0, p.ry, p.rz || 0); node.position.set(p.x, p.y, p.z);
 }
 function setDeform(m, D, dv, n, bv = null, det = null) {
   const k3 = det ? det.k3 : 0, kp = det ? det.kp : 0;
@@ -342,11 +343,15 @@ export class Objects {
     if (mods) { // LFOs on this object
       k.turn += 180 * modV(mods, `obj.${o.id}.turn`); k.size *= Math.max(0.05, 1 + 0.5 * modV(mods, `obj.${o.id}.size`)); k.lift += 0.5 * modUp(mods, `obj.${o.id}.lift`);
     }
+    const mp = memberPose(project, this, o, t, ctx, mods); // cluster members sit where their cluster puts them
+    if (mp) { k.size *= mp.scale; }
+    const tilt = mp ? [mp.rx, mp.rz] : o.tilt || null;
     let show = k.show;
     if (swap && m && m.mode === 'swap') show *= swap.on === o.id ? swap.pop : 0;
-    const turn0 = o.turn + k.turn + spinAngle(m, t, ctx.bpm), a = turn0 * D2R, ca = Math.cos(a), sa = Math.sin(a);
+    const turn0 = o.turn + k.turn + spinAngle(m, t, ctx.bpm) + (mp ? mp.turn : 0), a = turn0 * D2R, ca = Math.cos(a), sa = Math.sin(a);
     let ox = o.place === 'on' ? (project.objects.find((x) => x.id === o.on) || o).x : o.x;
     let oz = o.place === 'on' ? (project.objects.find((x) => x.id === o.on) || o).z : o.z;
+    if (mp) { ox = mp.x; oz = mp.z; }
     if (mods) { ox += 1.5 * modV(mods, `obj.${o.id}.x`); oz += 1.5 * modV(mods, `obj.${o.id}.z`); }
     return f.offs.map((q, i) => {
       const r = reaction(m, t - i * (m ? m.ripple : 0), ctx), v = q.s || 1;
@@ -354,9 +359,9 @@ export class Objects {
       if (sz <= 1e-3) return { sz: 0 };
       const sp = grow * (r.spread || 1);
       return {
-        sz, ry: (turn0 + q.rot + r.turn) * D2R,
+        sz, ry: (turn0 + q.rot + r.turn) * D2R, rx: tilt ? tilt[0] * D2R : 0, rz: tilt ? tilt[1] * D2R : 0,
         x: ox + (q.x * ca + q.z * sa) * sp, z: oz + (-q.x * sa + q.z * ca) * sp,
-        y: f.base + k.lift + r.lift + q.y * sp + f.hy * grow * show * v,
+        y: (mp ? mp.y : f.base + f.hy * grow * show * v) + k.lift + r.lift + q.y * sp,
       };
     });
   }
@@ -549,8 +554,10 @@ export class Objects {
   }
 
   setHighlight(id) {
+    const ids = new Set([id]); // a cluster highlights all its pieces
+    if (this.project && id) for (const o of this.project.objects) if (o.cluster === id) ids.add(o.id);
     for (const [oid, n] of this.nodes) for (const m of [...n.meshes, ...(n.pieces || []).flatMap((P) => P.meshes)]) {
-      m.renderOutline = oid === id; m.outlineColor = new Color3(0.18, 0.55, 0.92); m.outlineWidth = 0.012;
+      m.renderOutline = ids.has(oid); m.outlineColor = new Color3(0.18, 0.55, 0.92); m.outlineWidth = 0.012;
     }
   }
 }
@@ -586,7 +593,7 @@ export function baseHeight(o) {
 export function separate(project, objects, moving) {
   if (project.allowOverlap) return;
   for (const o of project.objects) if (o.place === 'on') { const t = project.objects.find((x) => x.id === o.on); if (t) { o.x = t.x; o.z = t.z; } }
-  const list = project.objects.filter((o) => !o.hidden && o.place !== 'on');
+  const list = project.objects.filter((o) => !o.hidden && o.place !== 'on' && !o.cluster);
   const gap = 0.04;
   for (let it = 0; it < 12; it++) {
     let moved = false;

@@ -3,6 +3,7 @@
 import { el } from './dom.js';
 import { live, settle, state } from '../core/state.js';
 import { separate } from '../scene/objects.js';
+import { clusterOf, layoutCluster } from '../scene/cluster.js';
 
 export function floorPad(ctx) {
   const { world } = ctx, objs = world.objects;
@@ -40,14 +41,14 @@ export function floorPad(ctx) {
     for (const o of state.project.objects) {
       if (o.hidden) continue;
       const f = objs.footprint(o), [x, y] = toPx(o.x, o.z, W), r = Math.max(5, (f.r / range) * (W / 2));
-      const sel = o.id === state.sel;
+      const sel = o.id === state.sel || o.cluster === state.sel;
       g.fillStyle = sel ? 'rgba(45,140,235,0.35)' : 'rgba(255,255,255,0.08)';
       g.strokeStyle = sel ? '#2d8ceb' : o.place === 'float' ? '#888' : '#bbb';
       g.setLineDash(o.place === 'float' ? [3, 3] : []); g.lineWidth = sel ? 2 : 1.2;
       g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); g.stroke(); g.setLineDash([]);
       const t = (o.turn * Math.PI) / 180;
       g.beginPath(); g.moveTo(x, y); g.lineTo(x - Math.sin(t) * r, y + Math.cos(t) * r); g.stroke();
-      g.fillStyle = sel ? '#fff' : '#aaa'; g.font = '10px system-ui'; g.fillText(o.name.slice(0, 10), x, y - r - 3);
+      if (!o.cluster) { g.fillStyle = sel ? '#fff' : '#aaa'; g.font = '10px system-ui'; g.fillText(o.name.slice(0, 10), x, y - r - 3); }
     }
   }
 
@@ -62,8 +63,8 @@ export function floorPad(ctx) {
     return { o: best, wx, wz };
   };
   c.addEventListener('pointerdown', (e) => {
-    const h = hit(e), sel = state.project.objects.find((o) => o.id === state.sel);
-    if (h.o && h.o.id !== state.sel) { ctx.select(h.o.id); return; }
+    const h = hit(e), sel = state.project.objects.find((o) => o.id === state.sel || o.cluster === state.sel);
+    if (h.o && h.o.id !== state.sel && h.o.cluster !== state.sel) { ctx.select(h.o.cluster || h.o.id); return; }
     const o = h.o || sel; if (!o) return;
     const r = c.getBoundingClientRect();
     drag = { id: o.id, ox: o.x - h.wx, oz: o.z - h.wz, W: r.width };
@@ -76,7 +77,10 @@ export function floorPad(ctx) {
     const lim = range * 0.95;
     live((p) => {
       const o = p.objects.find((x) => x.id === drag.id); if (!o) return;
-      o.x = Math.max(-lim, Math.min(lim, wx + drag.ox)); o.z = Math.max(-lim, Math.min(lim, wz + drag.oz));
+      const nx = Math.max(-lim, Math.min(lim, wx + drag.ox)), nz = Math.max(-lim, Math.min(lim, wz + drag.oz));
+      const C = clusterOf(p, o);
+      if (C) { C.x += nx - o.x; C.z += nz - o.z; layoutCluster(p, objs, C); return; } // a piece drags its whole cluster
+      o.x = nx; o.z = nz;
       separate(p, objs, o.id);
     });
     draw();

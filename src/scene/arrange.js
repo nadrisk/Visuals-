@@ -4,7 +4,7 @@ import { separate } from './objects.js';
 export const ARRANGE = [['line', '▭ Line up'], ['circle', '◯ Circle'], ['hero', '★ Hero'], ['spread', '↔ Spread'], ['center', '⊙ Center']];
 
 export function arrange(p, objects, kind) {
-  const list = p.objects.filter((o) => !o.hidden && o.place !== 'on');
+  const list = p.objects.filter((o) => !o.hidden && o.place !== 'on' && !o.cluster);
   if (!list.length) return;
   const F = new Map(list.map((o) => [o.id, objects.footprint(o)])), gap = 0.15;
   const r = (o) => F.get(o.id).r;
